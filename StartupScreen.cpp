@@ -1,4 +1,5 @@
 #include "StartupScreen.h"
+#include "GameFonts.h"
 #include <iostream>
 #include <fstream>
 #include <cmath>
@@ -233,13 +234,22 @@ bool StartupScreen::loadFont(const std::string& fontPath) {
     };
 
     m_badgeText       = createText("SYSTEM ACCESS * NODE ONLINE", 12, sf::Color(170, 185, 220, 200), true);
-    m_titleShadowText = createText("VAULT HEIST", 52, sf::Color(140, 66, 157, 130), true);
-    m_titleText       = createText("VAULT HEIST", 52, sf::Color(250, 156, 223), true);
-    m_subtitleText    = createText("CYBER INFILTRATION SYSTEM", 13, sf::Color(160, 180, 225, 200));
-    m_descText1       = createText("Infiltrate encrypted data vaults, bypass laser security,", 14, sf::Color(185, 195, 225, 200));
-    m_descText2       = createText("and recover classified cores before lockdown.", 14, sf::Color(185, 195, 225, 200));
+    m_titleShadowText = createText("VAULT HEIST", 76, sf::Color(140, 66, 157, 130), true);
+    m_titleText       = createText("VAULT HEIST", 76, sf::Color(250, 156, 223), true);
+
+    // Explanation / simple text uses the shared second font, slightly larger.
+    const sf::Font* bodyFont = GameFonts::explanationFont();
+    const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
+
+    m_subtitleText    = new sf::Text("CYBER INFILTRATION SYSTEM", body, 15);
+    m_subtitleText->setFillColor(sf::Color(160, 180, 225, 200));
+    m_descText1       = new sf::Text("Infiltrate encrypted data vaults, bypass laser security,", body, 17);
+    m_descText1->setFillColor(sf::Color(185, 195, 225, 200));
+    m_descText2       = new sf::Text("and recover classified cores before lockdown.", body, 17);
+    m_descText2->setFillColor(sf::Color(185, 195, 225, 200));
+
     m_startButtonText = createText("START GAME", 22, sf::Color::White, true);
-    m_footerText      = createText("PRESS START TO ENTER CAMPAIGN MAP", 11, sf::Color(120, 135, 170, 180));
+    m_footerText      = createText("PRESS START TO ENTER THE MAIN MENU", 11, sf::Color(120, 135, 170, 180));
 
     updateLayout(m_windowSize.x, m_windowSize.y);
     return true;
@@ -469,7 +479,7 @@ void StartupScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
 }
 
 int StartupScreen::getNextScreen() const {
-    if (m_transitionTriggered) return ScreenID::CAMPAIGN_MAP;
+    if (m_transitionTriggered) return ScreenID::MAIN_MENU;
     return ScreenID::NONE;
 }
 

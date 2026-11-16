@@ -1,4 +1,5 @@
 #include "CampaignScreen.h"
+#include "GameFonts.h"
 #include <iostream>
 #include <fstream>
 #include <cmath>
@@ -62,7 +63,7 @@ CampaignScreen::CampaignScreen()
     initMap();
     initParticles();
     loadFont("");
-    loadBackground("campaignmap_bg.jpg");
+    loadBackground("campaignmap_bg.jpeg");
     updateLayout(m_windowSize.x, m_windowSize.y);
     buildPaths();
 }
@@ -86,10 +87,11 @@ void CampaignScreen::destroyTexts() {
 // initMap — 15 hardcoded nodes
 // ---------------------------------------------------------------------------
 void CampaignScreen::initMap() {
-    m_nodes[0]  = {1,  640, 2200, 1, true,  true,  false, 2, {1,  2}};
-    m_nodes[1]  = {2,  370, 1990, 1, true,  true,  false, 3, {3, -1}};
+    // Every run starts with every vault locked; nothing is completed yet.
+    m_nodes[0]  = {1,  640, 2200, 1, false, false, false, 0, {1,  2}};
+    m_nodes[1]  = {2,  370, 1990, 1, false, false, false, 0, {3, -1}};
     m_nodes[2]  = {3,  830, 1950, 1, false, false, false, 0, {3, -1}};
-    m_nodes[3]  = {4,  575, 1780, 1, true,  false, false, 0, {4, -1}};
+    m_nodes[3]  = {4,  575, 1780, 1, false, false, false, 0, {4, -1}};
     m_nodes[4]  = {5,  640, 1610, 1, false, false, true,  0, {5,  6}};
     m_nodes[5]  = {6,  340, 1420, 2, false, false, false, 0, {7, -1}};
     m_nodes[6]  = {7,  760, 1375, 2, false, false, false, 0, {7, -1}};
@@ -103,8 +105,9 @@ void CampaignScreen::initMap() {
     m_nodes[14] = {15, 640,  285, 3, false, false, true,  0, {-1, -1}};
     m_nodeCount = 15;
 
-    // Find thief: highest unlocked non-completed node (smallest y value)
-    m_thiefNodeIdx = 3;
+    // Find thief: highest unlocked non-completed node (smallest y value).
+    // With every vault locked there is no thief marker yet.
+    m_thiefNodeIdx = -1;
     float bestY = 9999.0f;
     for (int i = 0; i < m_nodeCount; ++i) {
         if (m_nodes[i].isUnlocked && !m_nodes[i].isCompleted) {
@@ -155,14 +158,18 @@ bool CampaignScreen::loadFont(const std::string& fontPath) {
 
     destroyTexts();
 
+    // Explanation / simple text uses the shared second font, slightly larger.
+    const sf::Font* bodyFont = GameFonts::explanationFont();
+    const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
+
     m_titleText = new sf::Text("CAMPAIGN MAP", m_font, 34);
     m_titleText->setStyle(sf::Text::Bold);
     m_titleText->setFillColor(sf::Color(250, 156, 223));
 
-    m_subtitleText = new sf::Text("DATA VAULT INFILTRATION NODES", m_font, 13);
+    m_subtitleText = new sf::Text("DATA VAULT INFILTRATION NODES", body, 15);
     m_subtitleText->setFillColor(sf::Color(170, 190, 230, 210));
 
-    m_instructionText = new sf::Text("Scroll to explore map. Click a node to infiltrate. ESC to return.", m_font, 13);
+    m_instructionText = new sf::Text("Scroll to explore map. Click a node to infiltrate. ESC to return.", body, 15);
     m_instructionText->setFillColor(sf::Color(200, 215, 245, 190));
 
     m_backBtnText = new sf::Text("< MAIN MENU", m_font, 14);
@@ -173,7 +180,7 @@ bool CampaignScreen::loadFont(const std::string& fontPath) {
     m_tooltipTitle->setStyle(sf::Text::Bold);
     m_tooltipTitle->setFillColor(sf::Color(250, 156, 223));
 
-    m_tooltipSub = new sf::Text("", m_font, 13);
+    m_tooltipSub = new sf::Text("", body, 15);
     m_tooltipSub->setFillColor(sf::Color(185, 200, 240, 220));
 
     m_tooltipClickText = new sf::Text("CLICK TO INFILTRATE", m_font, 12);
@@ -682,7 +689,7 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 // getNextScreen / resetNextScreen / onEnter
 // ---------------------------------------------------------------------------
 int CampaignScreen::getNextScreen() const {
-    if (m_returnToMenu) return ScreenID::STARTUP;
+    if (m_returnToMenu) return ScreenID::MAIN_MENU;
     return ScreenID::NONE;
 }
 

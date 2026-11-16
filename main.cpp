@@ -1,6 +1,9 @@
 #include "ScreenManager.h"
 #include "StartupScreen.h"
+#include "MainMenuScreen.h"
+#include "PlaceholderScreen.h"
 #include "CampaignScreen.h"
+#include "SandboxScreen.h"
 #include <SFML/Graphics.hpp>
 #include <iostream>
 
@@ -25,7 +28,12 @@ int main() {
     // Register screens (takes ownership and deletes them cleanly on exit).
     // The first registered screen (STARTUP) automatically becomes the initial screen.
     screenManager.registerScreen(ScreenID::STARTUP, new StartupScreen(), true);
+    screenManager.registerScreen(ScreenID::MAIN_MENU, new MainMenuScreen(), true);
     screenManager.registerScreen(ScreenID::CAMPAIGN_MAP, new CampaignScreen(), true);
+    screenManager.registerScreen(ScreenID::SANDBOX, new SandboxScreen(), true);
+    screenManager.registerScreen(ScreenID::ENDLESS, new PlaceholderScreen("ENDLESS MODE"), true);
+    screenManager.registerScreen(ScreenID::LEADERBOARD, new PlaceholderScreen("LEADERBOARD"), true);
+    screenManager.registerScreen(ScreenID::SETTINGS, new PlaceholderScreen("SETTINGS"), true);
 
     sf::Clock clock;
 

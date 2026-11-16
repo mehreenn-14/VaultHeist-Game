@@ -13,6 +13,10 @@ namespace ScreenID {
     static const int RESULT = 3;
     static const int SANDBOX = 4;  // SandboxScreen
     static const int PAUSE   = 5;  // PauseMenu (modal — owner decides transition)
+    static const int MAIN_MENU   = 6;
+    static const int ENDLESS     = 7;
+    static const int LEADERBOARD = 8;
+    static const int SETTINGS    = 9;
 }
 
 class Screen {

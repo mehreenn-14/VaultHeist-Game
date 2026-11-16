@@ -880,7 +880,7 @@ void SandboxScreen::draw(sf::RenderWindow& window) {
 // getNextScreen / resetNextScreen / onEnter
 // ---------------------------------------------------------------------------
 int SandboxScreen::getNextScreen() const {
-    return m_returnToMenu ? ScreenID::STARTUP : ScreenID::NONE;
+    return m_returnToMenu ? ScreenID::MAIN_MENU : ScreenID::NONE;
 }
 
 void SandboxScreen::resetNextScreen() {
