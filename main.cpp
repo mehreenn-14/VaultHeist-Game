@@ -4,6 +4,10 @@
 #include "PlaceholderScreen.h"
 #include "CampaignScreen.h"
 #include "SandboxScreen.h"
+#include "GameplayScreen.h"
+#include "ResultScreen.h"
+#include "FailureScreen.h"
+#include "GameFonts.h"
 #include <SFML/Graphics.hpp>
 #include <iostream>
 
@@ -16,7 +20,7 @@ int main() {
 
     // SFML 2: VideoMode(width, height)
     sf::RenderWindow window(
-        sf::VideoMode(1280, 720),
+        sf::VideoMode(GameFonts::UI_WINDOW_WIDTH, GameFonts::UI_WINDOW_HEIGHT),
         "VAULT HEIST - Tactical Data Structures",
         sf::Style::Titlebar | sf::Style::Close,
         settings
@@ -25,15 +29,32 @@ int main() {
 
     ScreenManager screenManager;
 
+    CampaignScreen*    campaignScreen = new CampaignScreen();
+    GameplayScreen*    gameplayScreen = new GameplayScreen(false);
+    GameplayScreen*    endlessScreen  = new GameplayScreen(true);
+    ResultScreen*      resultScreen   = new ResultScreen();
+    FailureScreen*     failureScreen  = new FailureScreen();
+    PlaceholderScreen* notImplScreen  = new PlaceholderScreen("NOT IMPLEMENTED");
+
+    campaignScreen->setGameplayScreen(gameplayScreen);
+    campaignScreen->setNotImplementedScreen(notImplScreen);
+    gameplayScreen->bindScreens(campaignScreen, resultScreen);
+    endlessScreen->bindScreens(campaignScreen, resultScreen);
+    resultScreen->setGameplayScreen(gameplayScreen);
+
     // Register screens (takes ownership and deletes them cleanly on exit).
     // The first registered screen (STARTUP) automatically becomes the initial screen.
     screenManager.registerScreen(ScreenID::STARTUP, new StartupScreen(), true);
     screenManager.registerScreen(ScreenID::MAIN_MENU, new MainMenuScreen(), true);
-    screenManager.registerScreen(ScreenID::CAMPAIGN_MAP, new CampaignScreen(), true);
+    screenManager.registerScreen(ScreenID::CAMPAIGN_MAP, campaignScreen, true);
+    screenManager.registerScreen(ScreenID::GAMEPLAY, gameplayScreen, true);
+    screenManager.registerScreen(ScreenID::RESULT, resultScreen, true);
+    screenManager.registerScreen(ScreenID::FAILURE, failureScreen, true);
     screenManager.registerScreen(ScreenID::SANDBOX, new SandboxScreen(), true);
-    screenManager.registerScreen(ScreenID::ENDLESS, new PlaceholderScreen("ENDLESS MODE"), true);
+    screenManager.registerScreen(ScreenID::ENDLESS, endlessScreen, true);
     screenManager.registerScreen(ScreenID::LEADERBOARD, new PlaceholderScreen("LEADERBOARD"), true);
     screenManager.registerScreen(ScreenID::SETTINGS, new PlaceholderScreen("SETTINGS"), true);
+    screenManager.registerScreen(ScreenID::NOT_IMPLEMENTED, notImplScreen, true);
 
     sf::Clock clock;
 

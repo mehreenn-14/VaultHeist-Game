@@ -23,13 +23,13 @@ namespace {
 }
 
 MainMenuScreen::MainMenuScreen()
-    : m_windowSize(1280.0f, 720.0f)
+    : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT))
     , m_animTime(0.0f)
     , m_bgSprite(nullptr)
     , m_hasBgTexture(false)
     , m_fontLoaded(false)
-    , m_panelX(0.0f), m_panelY(0.0f), m_panelW(560.0f), m_panelH(430.0f), m_panelR(24.0f)
-    , m_btnW(470.0f), m_btnH(54.0f)
+    , m_panelX(0.0f), m_panelY(0.0f), m_panelW(680.0f), m_panelH(520.0f), m_panelR(26.0f)
+    , m_btnW(560.0f), m_btnH(64.0f)
     , m_selected(0)
     , m_pressedIndex(-1)
     , m_nextScreen(ScreenID::NONE)
@@ -81,6 +81,7 @@ bool MainMenuScreen::loadFont(const std::string& fontPath) {
     if (!m_fontLoaded) {
         const char* fallbacks[] = {
             "assets/Fonts/SuperShiny-0v0rG.ttf", "SuperShiny-0v0rG.ttf",
+            "../assets/Fonts/SuperShiny-0v0rG.ttf", "../../assets/Fonts/SuperShiny-0v0rG.ttf",
             "assets/font.ttf", "arial.ttf",
             "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"
         };
@@ -97,30 +98,32 @@ bool MainMenuScreen::loadFont(const std::string& fontPath) {
         return false;
     }
 
-    const sf::Font* bodyFont = GameFonts::explanationFont();
+    const sf::Font* shinyFont = GameFonts::titleFont();
+    const sf::Font& btnFont = (shinyFont != nullptr) ? *shinyFont : m_font;
+    const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
     const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
 
     destroyTexts();
 
-    m_titleText = new sf::Text("VAULT HEIST", m_font, 64);
+    m_titleText = new sf::Text("VAULT HEIST", btnFont, GameFonts::scaleFont(64));
     m_titleText->setStyle(sf::Text::Bold);
     m_titleText->setFillColor(sf::Color(250, 156, 223));
     m_titleText->setOutlineThickness(2.0f);
     m_titleText->setOutlineColor(sf::Color(95, 30, 95, 210));
 
-    m_subtitleText = new sf::Text("THE LIVING VAULT", m_font, 20);
+    m_subtitleText = new sf::Text("THE LIVING VAULT", body, GameFonts::scaleFont(20));
     m_subtitleText->setStyle(sf::Text::Bold);
     m_subtitleText->setLetterSpacing(4.0f);
     m_subtitleText->setFillColor(sf::Color(245, 200, 90, 235));
 
-    m_taglineText = new sf::Text("Choose your next heist, vault breaker.", body, 18);
+    m_taglineText = new sf::Text("Choose your next heist, vault breaker.", body, GameFonts::scaleFont(18));
     m_taglineText->setFillColor(sf::Color(200, 210, 238, 220));
 
-    m_footerText = new sf::Text("UP / DOWN  SELECT      ENTER  CONFIRM", body, 15);
+    m_footerText = new sf::Text("UP / DOWN  SELECT      ENTER  CONFIRM", body, GameFonts::scaleFont(15));
     m_footerText->setFillColor(sf::Color(140, 152, 188, 205));
 
     for (int i = 0; i < BUTTON_COUNT; ++i) {
-        m_btnText[i] = new sf::Text(MENU_LABELS[i], m_font, 20);
+        m_btnText[i] = new sf::Text(MENU_LABELS[i], btnFont, GameFonts::scaleFont(20));
         m_btnText[i]->setStyle(sf::Text::Bold);
         m_btnText[i]->setFillColor(sf::Color(245, 240, 252, 245));
         m_btnText[i]->setOutlineThickness(1.0f);
@@ -134,7 +137,7 @@ bool MainMenuScreen::loadFont(const std::string& fontPath) {
 bool MainMenuScreen::loadBackground(const std::string& texturePath) {
     std::string candidates[3] = {
         texturePath,
-        "assets/" + texturePath,
+        "assets/Backgrounds/" + texturePath,
         "assets/images/" + texturePath
     };
 
@@ -177,10 +180,10 @@ void MainMenuScreen::updateLayout(float windowWidth, float windowHeight) {
 
     updateBackgroundCover();
 
-    m_panelW = menuMin(560.0f, windowWidth - 80.0f);
-    m_panelH = menuMin(430.0f, windowHeight - 210.0f);
+    m_panelW = menuMin(680.0f, windowWidth - 80.0f);
+    m_panelH = menuMin(530.0f, windowHeight - 255.0f);
     m_panelX = (windowWidth - m_panelW) * 0.5f;
-    m_panelY = 168.0f;
+    m_panelY = 205.0f;
 
     UIProcedural::buildRoundedRectangle(m_panelBodyVA, m_panelX, m_panelY,
                                         m_panelW, m_panelH, m_panelR,
@@ -191,10 +194,10 @@ void MainMenuScreen::updateLayout(float windowWidth, float windowHeight) {
                                                sf::Color(245, 200, 90, 150),
                                                sf::Color(250, 156, 223, 130), 12);
 
-    m_btnW = menuMin(470.0f, m_panelW - 80.0f);
-    float gap = 12.0f;
-    float btnH = menuMin(54.0f, (m_panelH - 40.0f - 5.0f * gap) / (float)BUTTON_COUNT);
-    if (btnH < 30.0f) btnH = 30.0f;
+    m_btnW = menuMin(560.0f, m_panelW - 80.0f);
+    float gap = 14.0f;
+    float btnH = menuMin(64.0f, (m_panelH - 44.0f - 5.0f * gap) / (float)BUTTON_COUNT);
+    if (btnH < 36.0f) btnH = 36.0f;
     m_btnH = btnH;
 
     float totalH = BUTTON_COUNT * m_btnH + (BUTTON_COUNT - 1) * gap;
@@ -222,10 +225,10 @@ void MainMenuScreen::updateLayout(float windowWidth, float windowHeight) {
         txt->setPosition(cx, topY);
     };
 
-    placeCenter(m_titleText,    windowWidth * 0.5f, 16.0f);
-    placeCenter(m_subtitleText, windowWidth * 0.5f, 76.0f);
-    placeCenter(m_taglineText,  windowWidth * 0.5f, 112.0f);
-    placeCenter(m_footerText,   windowWidth * 0.5f, windowHeight - 34.0f);
+    placeCenter(m_titleText,    windowWidth * 0.5f, 20.0f);
+    placeCenter(m_subtitleText, windowWidth * 0.5f, 96.0f);
+    placeCenter(m_taglineText,  windowWidth * 0.5f, 142.0f);
+    placeCenter(m_footerText,   windowWidth * 0.5f, windowHeight - 42.0f);
 }
 
 void MainMenuScreen::rebuildButton(int index) {

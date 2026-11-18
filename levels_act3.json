@@ -1,0 +1,101 @@
+{
+  "levels": [
+    {
+      "id": 10,
+      "code": "3.1",
+      "mode": 1,
+      "seed": 3101,
+      "name": "3.1 - Read the Badges",
+      "objective": "Every room shows a badge. Green means -1, 0 or 1. Red means violation. Click all unbalanced rooms.",
+      "hint": "Balance Factor = height(left) - height(right). Click rooms where BF is +2, -2, or worse.",
+      "stages": [
+        [ 50, 25, 80, 15, 10, 8, 90, 95 ]
+      ],
+      "queries": []
+    },
+    {
+      "id": 11,
+      "code": "3.2",
+      "mode": 2,
+      "seed": 3202,
+      "name": "3.2 - Single Rotations",
+      "objective": "Select the gold-ringed unbalanced pivot room and click Rotate Right (LL) or Rotate Left (RR).",
+      "hint": "LL (BF +2, left child BF >= 0) -> Rotate Right. RR (BF -2, right child BF <= 0) -> Rotate Left.",
+      "stages": [
+        [ 60, 40, 80, 30, 20 ],
+        [ 40, 20, 60, 70, 80 ],
+        [ 50, 30, 15 ],
+        [ 30, 50, 75 ]
+      ],
+      "queries": []
+    },
+    {
+      "id": 12,
+      "code": "3.3",
+      "mode": 3,
+      "seed": 3303,
+      "name": "3.3 - Double Rotations",
+      "objective": "Step 1: Click Identify LR or RL. Step 2: Rotate child pivot. Step 3: Rotate upper pivot.",
+      "hint": "LR: Rotate Left on left child, then Rotate Right on pivot. RL: Rotate Right on right child, then Rotate Left on pivot.",
+      "stages": [
+        [ 50, 20, 35 ],
+        [ 30, 60, 45 ],
+        [ 70, 40, 90, 20, 30 ],
+        [ 30, 10, 60, 80, 70 ]
+      ],
+      "queries": []
+    },
+    {
+      "id": 13,
+      "code": "3.4",
+      "mode": 4,
+      "seed": 3404,
+      "name": "3.4 - Auto + Prediction",
+      "objective": "The vault repairs itself with animation. Before each insert, predict which rotation (if any) will occur.",
+      "hint": "Trace where the new key lands and check if any ancestor reaches BF +2 or -2 (NONE, LL, RR, LR, RL).",
+      "stages": [
+        [ 40, 20, 10, 30, 35, 50, 60, 55 ]
+      ],
+      "queries": []
+    },
+    {
+      "id": 14,
+      "code": "3.4B",
+      "mode": 4,
+      "seed": 3455,
+      "name": "3.4B - Architect's Gauntlet",
+      "objective": "Predict every AVL rotation across a rapid 10-key vault sequence.",
+      "hint": "Compare the new key against the unbalanced ancestor and its heavy child to distinguish LL/LR and RR/RL.",
+      "stages": [
+        [ 50, 30, 20, 40, 35, 70, 80, 75, 15, 10 ]
+      ],
+      "queries": []
+    },
+    {
+      "id": 15,
+      "code": "3.5",
+      "mode": 5,
+      "seed": 3505,
+      "name": "3.5 - Boss: Order-Statistic",
+      "objective": "Steal the k-th most valuable treasure in O(log n) steps. Boss validates subtree sizes after every rotation!",
+      "hint": "k-th most valuable = (size - k + 1)-th smallest. Compare target index with left->size + 1 at each room.",
+      "stages": [
+        [ 50, 30, 70, 20, 40, 60, 80, 10, 25, 65, 90 ]
+      ],
+      "queries": [ 3, 7, 1 ]
+    },
+    {
+      "id": 99,
+      "code": "ENDLESS",
+      "mode": 6,
+      "seed": 9909,
+      "name": "Endless Survival",
+      "objective": "Survive the accelerating stream of mixed inserts and deletes while the AVL tree stays valid!",
+      "hint": "Predict incoming rotations before the timer expires to avoid alarm penalties as difficulty ramps up.",
+      "stages": [
+        [ 50, 30, 70, 20, 40, 60, 80 ]
+      ],
+      "queries": []
+    }
+  ]
+}
