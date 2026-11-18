@@ -1,4 +1,8 @@
+// FROZEN — do not modify layout. See instruction manual Part 1A.
 #include "CampaignScreen.h"
+#include "GameplayScreen.h"
+#include "PlaceholderScreen.h"
+#include "SaveManager.h"
 #include "GameFonts.h"
 #include <iostream>
 #include <fstream>
@@ -33,10 +37,13 @@ namespace {
 // Constructor / destructor
 // ---------------------------------------------------------------------------
 CampaignScreen::CampaignScreen()
-    : m_windowSize(1280.0f, 720.0f)
+    : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT))
     , m_animTime(0.0f)
     , m_returnToMenu(false)
+    , m_nextScreen(ScreenID::NONE)
     , m_selectedLevel(-1)
+    , m_gameplayScreen(nullptr)
+    , m_notImplScreen(nullptr)
     , m_fontLoaded(false)
     , m_bgSprite(nullptr)
     , m_hasBgTexture(false)
@@ -46,7 +53,7 @@ CampaignScreen::CampaignScreen()
     , m_viewCenterAtDragStart(0.0f, 0.0f)
     , m_dragMoved(false)
     , m_hoveredNode(-1)
-    , m_thiefNodeIdx(3)
+    , m_thiefNodeIdx(9)
     , m_pathCount(0)
     , m_backBtnX(0.0f), m_backBtnY(0.0f), m_backBtnW(130.0f), m_backBtnH(38.0f)
     , m_backBtnHovered(false)
@@ -61,6 +68,7 @@ CampaignScreen::CampaignScreen()
     m_mapTint.setPosition(0.0f, 0.0f);
 
     initMap();
+    loadProgress();
     initParticles();
     loadFont("");
     loadBackground("campaignmap_bg.jpeg");
@@ -71,6 +79,18 @@ CampaignScreen::CampaignScreen()
 CampaignScreen::~CampaignScreen() {
     destroyTexts();
     delete m_bgSprite;
+}
+
+void CampaignScreen::setGameplayScreen(GameplayScreen* gpScreen) {
+    m_gameplayScreen = gpScreen;
+}
+
+void CampaignScreen::setNotImplementedScreen(PlaceholderScreen* niScreen) {
+    m_notImplScreen = niScreen;
+}
+
+int CampaignScreen::getSelectedLevel() const {
+    return m_selectedLevel;
 }
 
 void CampaignScreen::destroyTexts() {
@@ -84,39 +104,103 @@ void CampaignScreen::destroyTexts() {
 }
 
 // ---------------------------------------------------------------------------
-// initMap — 15 hardcoded nodes
+// FROZEN — do not modify layout. See instruction manual Part 1A.
+// initMap — 15 original hardcoded nodes + Endless (Act 3) + Act 4
+// All nodes are forced unlocked (no padlocks, no greyed-out nodes).
 // ---------------------------------------------------------------------------
 void CampaignScreen::initMap() {
-    // Every run starts with every vault locked; nothing is completed yet.
-    m_nodes[0]  = {1,  640, 2200, 1, false, false, false, 0, {1,  2}};
-    m_nodes[1]  = {2,  370, 1990, 1, false, false, false, 0, {3, -1}};
-    m_nodes[2]  = {3,  830, 1950, 1, false, false, false, 0, {3, -1}};
-    m_nodes[3]  = {4,  575, 1780, 1, false, false, false, 0, {4, -1}};
-    m_nodes[4]  = {5,  640, 1610, 1, false, false, true,  0, {5,  6}};
-    m_nodes[5]  = {6,  340, 1420, 2, false, false, false, 0, {7, -1}};
-    m_nodes[6]  = {7,  760, 1375, 2, false, false, false, 0, {7, -1}};
-    m_nodes[7]  = {8,  540, 1210, 2, false, false, false, 0, {8, -1}};
-    m_nodes[8]  = {9,  640, 1040, 2, false, false, true,  0, {9, 10}};
-    m_nodes[9]  = {10, 355,  855, 3, false, false, false, 0, {11, -1}};
-    m_nodes[10] = {11, 760,  815, 3, false, false, false, 0, {11, -1}};
-    m_nodes[11] = {12, 540,  660, 3, false, false, false, 0, {12, 13}};
-    m_nodes[12] = {13, 335,  495, 3, false, false, false, 0, {14, -1}};
-    m_nodes[13] = {14, 760,  475, 3, false, false, false, 0, {14, -1}};
-    m_nodes[14] = {15, 640,  285, 3, false, false, true,  0, {-1, -1}};
-    m_nodeCount = 15;
+    // Act 1 (original coordinates, unimplemented -> NOT_IMPLEMENTED screen)
+    m_nodes[0]  = {1,  640, 2200, ACT_1, -1, CAMPAIGN[0].label, false, true, false, false, 0, {1,  2}};
+    m_nodes[1]  = {2,  370, 1990, ACT_1, -1, CAMPAIGN[0].label, false, true, false, false, 0, {3, -1}};
+    m_nodes[2]  = {3,  830, 1950, ACT_1, -1, CAMPAIGN[0].label, false, true, false, false, 0, {3, -1}};
+    m_nodes[3]  = {4,  575, 1780, ACT_1, -1, CAMPAIGN[0].label, false, true, false, false, 0, {4, -1}};
+    m_nodes[4]  = {5,  640, 1610, ACT_1, -1, CAMPAIGN[0].label, false, true, false, true,  0, {5,  6}};
 
-    // Find thief: highest unlocked non-completed node (smallest y value).
-    // With every vault locked there is no thief marker yet.
-    m_thiefNodeIdx = -1;
-    float bestY = 9999.0f;
-    for (int i = 0; i < m_nodeCount; ++i) {
-        if (m_nodes[i].isUnlocked && !m_nodes[i].isCompleted) {
-            if (m_nodes[i].y < bestY) {
-                bestY = (float)m_nodes[i].y;
-                m_thiefNodeIdx = i;
+    // Act 2 (original coordinates, unimplemented -> NOT_IMPLEMENTED screen)
+    m_nodes[5]  = {6,  340, 1420, ACT_2, -1, CAMPAIGN[1].label, false, true, false, false, 0, {7, -1}};
+    m_nodes[6]  = {7,  760, 1375, ACT_2, -1, CAMPAIGN[1].label, false, true, false, false, 0, {7, -1}};
+    m_nodes[7]  = {8,  540, 1210, ACT_2, -1, CAMPAIGN[1].label, false, true, false, false, 0, {8, -1}};
+    m_nodes[8]  = {9,  640, 1040, ACT_2, -1, CAMPAIGN[1].label, false, true, false, true,  0, {9, 10}};
+
+    // Act 3 — 7 levels in exact order: 3.1, 3.2, 3.3, 3.4, 3.4B, 3.5, ENDLESS
+    m_nodes[9]  = {10, 355,  855, ACT_3, CAMPAIGN[2].levelId, CAMPAIGN[2].label, true, true, false, false, 0, {11, -1}};
+    m_nodes[10] = {11, 760,  815, ACT_3, CAMPAIGN[3].levelId, CAMPAIGN[3].label, true, true, false, false, 0, {11, -1}};
+    m_nodes[11] = {12, 540,  660, ACT_3, CAMPAIGN[4].levelId, CAMPAIGN[4].label, true, true, false, false, 0, {12, 13}};
+    m_nodes[12] = {13, 335,  495, ACT_3, CAMPAIGN[5].levelId, CAMPAIGN[5].label, true, true, false, false, 0, {14, -1}};
+    m_nodes[13] = {14, 760,  475, ACT_3, CAMPAIGN[6].levelId, CAMPAIGN[6].label, true, true, false, false, 0, {14, -1}};
+    m_nodes[14] = {15, 640,  285, ACT_3, CAMPAIGN[7].levelId, CAMPAIGN[7].label, true, true, false, true,  0, {15, -1}};
+    m_nodes[15] = {99, 390,  185, ACT_3, CAMPAIGN[8].levelId, CAMPAIGN[8].label, true, true, false, false, 0, {16, -1}};
+
+    // Act 4 (unimplemented -> NOT_IMPLEMENTED screen)
+    m_nodes[16] = {16, 840,  160, ACT_4, -1, CAMPAIGN[9].label, false, true, false, true,  0, {-1, -1}};
+
+    m_nodeCount = 17;
+
+    // Place thief on the first uncompleted Act 3 node (3.1 initially)
+    m_thiefNodeIdx = 9;
+}
+
+void CampaignScreen::loadProgress() {
+    SaveManager sm;
+    GameSaveData data;
+    AVLTree dummy;
+    if (sm.loadGame("vault_save.dat", data, dummy)) {
+        for (int i = 0; i < m_nodeCount; ++i) {
+            if (m_nodes[i].implemented) {
+                int slot = (m_nodes[i].levelId == 99) ? 16 : m_nodes[i].levelId;
+                if (slot >= 0 && slot < MAX_CAMPAIGN_LEVELS && data.stars[slot] > 0) {
+                    m_nodes[i].bestStars = data.stars[slot];
+                    m_nodes[i].isCompleted = true;
+                }
             }
+            m_nodes[i].isUnlocked = true;
         }
     }
+
+    // Thief sits on first uncompleted implemented Act 3 node (or ENDLESS if all done)
+    m_thiefNodeIdx = 9;
+    for (int i = 0; i < m_nodeCount; ++i) {
+        if (m_nodes[i].implemented && !m_nodes[i].isCompleted) {
+            m_thiefNodeIdx = i;
+            break;
+        }
+    }
+}
+
+void CampaignScreen::recordLevelCompletion(int levelId, int stars, int score) {
+    for (int i = 0; i < m_nodeCount; ++i) {
+        if (m_nodes[i].implemented && m_nodes[i].levelId == levelId) {
+            m_nodes[i].isCompleted = true;
+            if (stars > m_nodes[i].bestStars) {
+                m_nodes[i].bestStars = stars;
+            }
+        }
+        m_nodes[i].isUnlocked = true;
+    }
+
+    SaveManager sm;
+    GameSaveData data;
+    AVLTree dummy;
+    sm.loadGame("vault_save.dat", data, dummy);
+
+    int slot = (levelId == 99) ? 16 : levelId;
+    if (slot >= 0 && slot < MAX_CAMPAIGN_LEVELS) {
+        if (stars > data.stars[slot]) data.stars[slot] = stars;
+        if (score > data.bestScores[slot]) data.bestScores[slot] = score;
+    }
+    if (levelId == 99 && score > data.endlessBestScore) {
+        data.endlessBestScore = score;
+    }
+    sm.saveGame("vault_save.dat", data, dummy);
+
+    m_thiefNodeIdx = 9;
+    for (int i = 0; i < m_nodeCount; ++i) {
+        if (m_nodes[i].implemented && !m_nodes[i].isCompleted) {
+            m_thiefNodeIdx = i;
+            break;
+        }
+    }
+    buildPaths();
 }
 
 // ---------------------------------------------------------------------------
@@ -124,8 +208,8 @@ void CampaignScreen::initMap() {
 // ---------------------------------------------------------------------------
 void CampaignScreen::initParticles() {
     for (int i = 0; i < MAX_PARTICLES; ++i) {
-        m_partX[i]         = lcgF(0.0f, 1280.0f);
-        m_partY[i]         = lcgF(0.0f,  720.0f);
+        m_partX[i]         = lcgF(0.0f, m_windowSize.x);
+        m_partY[i]         = lcgF(0.0f, m_windowSize.y);
         m_partSpeedY[i]    = lcgF(-25.0f, -8.0f);
         m_partSwaySpeed[i] = lcgF(0.3f, 1.2f);
         m_partRadius[i]    = lcgF(1.0f, 3.5f);
@@ -159,31 +243,31 @@ bool CampaignScreen::loadFont(const std::string& fontPath) {
     destroyTexts();
 
     // Explanation / simple text uses the shared second font, slightly larger.
-    const sf::Font* bodyFont = GameFonts::explanationFont();
+    const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
     const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
 
-    m_titleText = new sf::Text("CAMPAIGN MAP", m_font, 34);
+    m_titleText = new sf::Text("CAMPAIGN MAP", m_font, GameFonts::scaleFont(34));
     m_titleText->setStyle(sf::Text::Bold);
     m_titleText->setFillColor(sf::Color(250, 156, 223));
 
-    m_subtitleText = new sf::Text("DATA VAULT INFILTRATION NODES", body, 15);
+    m_subtitleText = new sf::Text("DATA VAULT INFILTRATION NODES", body, GameFonts::scaleFont(15));
     m_subtitleText->setFillColor(sf::Color(170, 190, 230, 210));
 
-    m_instructionText = new sf::Text("Scroll to explore map. Click a node to infiltrate. ESC to return.", body, 15);
+    m_instructionText = new sf::Text("Scroll to explore map. Click a node to infiltrate. ESC to return.", body, GameFonts::scaleFont(15));
     m_instructionText->setFillColor(sf::Color(200, 215, 245, 190));
 
-    m_backBtnText = new sf::Text("< MAIN MENU", m_font, 14);
+    m_backBtnText = new sf::Text("< MAIN MENU", body, GameFonts::scaleFont(14));
     m_backBtnText->setStyle(sf::Text::Bold);
     m_backBtnText->setFillColor(sf::Color::White);
 
-    m_tooltipTitle = new sf::Text("", m_font, 18);
+    m_tooltipTitle = new sf::Text("", body, GameFonts::scaleFont(18));
     m_tooltipTitle->setStyle(sf::Text::Bold);
     m_tooltipTitle->setFillColor(sf::Color(250, 156, 223));
 
-    m_tooltipSub = new sf::Text("", body, 15);
+    m_tooltipSub = new sf::Text("", body, GameFonts::scaleFont(15));
     m_tooltipSub->setFillColor(sf::Color(185, 200, 240, 220));
 
-    m_tooltipClickText = new sf::Text("CLICK TO INFILTRATE", m_font, 12);
+    m_tooltipClickText = new sf::Text("CLICK TO INFILTRATE", body, GameFonts::scaleFont(13));
     m_tooltipClickText->setStyle(sf::Text::Bold);
     m_tooltipClickText->setFillColor(sf::Color(140, 230, 160, 230));
 
@@ -192,7 +276,7 @@ bool CampaignScreen::loadFont(const std::string& fontPath) {
 }
 
 bool CampaignScreen::loadBackground(const std::string& texturePath) {
-    std::string candidates[2] = { texturePath, "assets/" + texturePath };
+    std::string candidates[2] = { texturePath, "assets/Backgrounds/" + texturePath };
     for (int i = 0; i < 2; ++i) {
         if (fileExists(candidates[i]) && m_bgTexture.loadFromFile(candidates[i])) {
             m_bgTexture.setSmooth(true);
@@ -226,26 +310,35 @@ void CampaignScreen::updateLayout(float winW, float winH) {
     m_dimOverlay.setSize(sf::Vector2f(winW, winH));
     m_dimOverlay.setPosition(0.0f, 0.0f);
 
-    // Map view: initially show bottom area (starting nodes)
-    float halfH = winH * 0.5f;
+    // Map view: frozen 1280-wide world scaled proportionally to the viewport (no map layout changes)
+    float viewW = 1280.0f;
+    float viewH = (winW > 1.0f) ? (viewW * (winH / winW)) : 720.0f;
+    float halfH = viewH * 0.5f;
     float initialCY = numClampF(MAP_HEIGHT - halfH, halfH, MAP_HEIGHT - halfH);
-    m_mapView.setSize(winW, winH);
-    m_mapView.setCenter(winW * 0.5f, initialCY);
+    m_mapView.setSize(viewW, viewH);
+    m_mapView.setCenter(viewW * 0.5f, initialCY);
 
     // Back button — top-left
-    m_backBtnX = 20.0f;
-    m_backBtnY = 18.0f;
-    m_backBtnW = 130.0f;
-    m_backBtnH = 38.0f;
+    m_backBtnX = 24.0f;
+    m_backBtnY = 22.0f;
+    m_backBtnW = 165.0f;
+    m_backBtnH = 46.0f;
 
     if (m_fontLoaded && m_titleText) {
-        m_titleText->setPosition(winW * 0.5f - 100.0f, 15.0f);
-        m_subtitleText->setPosition(winW * 0.5f - 110.0f, 56.0f);
+        sf::FloatRect tb = m_titleText->getLocalBounds();
+        m_titleText->setOrigin(tb.left + tb.width * 0.5f, tb.top);
+        m_titleText->setPosition(winW * 0.5f, 16.0f);
+
+        if (m_subtitleText) {
+            sf::FloatRect sb = m_subtitleText->getLocalBounds();
+            m_subtitleText->setOrigin(sb.left + sb.width * 0.5f, sb.top);
+            m_subtitleText->setPosition(winW * 0.5f, 68.0f);
+        }
 
         if (m_instructionText) {
             sf::FloatRect ib = m_instructionText->getLocalBounds();
             m_instructionText->setOrigin(ib.left + ib.width * 0.5f, 0.0f);
-            m_instructionText->setPosition(winW * 0.5f, winH - 32.0f);
+            m_instructionText->setPosition(winW * 0.5f, winH - 38.0f);
         }
 
         if (m_backBtnText) {
@@ -371,7 +464,7 @@ void CampaignScreen::drawStar(sf::RenderWindow& window, float cx, float cy, floa
 }
 
 // ---------------------------------------------------------------------------
-// drawPadlock
+// drawPadlock (unused — all nodes are unlocked per Part 1A.2)
 // ---------------------------------------------------------------------------
 void CampaignScreen::drawPadlock(sf::RenderWindow& window, float cx, float cy) {
     m_rectShape.setSize(sf::Vector2f(14.0f, 11.0f));
@@ -428,7 +521,7 @@ void CampaignScreen::drawThief(sf::RenderWindow& window, float x, float y) {
 }
 
 // ---------------------------------------------------------------------------
-// drawNodes
+// drawNodes (all nodes forced unlocked — zero padlocks, zero greyed nodes)
 // ---------------------------------------------------------------------------
 void CampaignScreen::drawNodes(sf::RenderWindow& window) {
     for (int i = 0; i < m_nodeCount; ++i) {
@@ -450,15 +543,11 @@ void CampaignScreen::drawNodes(sf::RenderWindow& window) {
                 m_convexShape.setFillColor(sf::Color(200, 155, 10, 230));
                 m_convexShape.setOutlineColor(sf::Color(255, 220, 60, 240));
             }
-            else if (nd.isUnlocked) {
+            else {
                 float pulse = (std::sin(m_animTime * 3.0f) + 1.0f) * 0.5f;
                 sf::Uint8 a = static_cast<sf::Uint8>(170 + 60 * pulse);
                 m_convexShape.setFillColor(sf::Color(160, 60, 180, a));
                 m_convexShape.setOutlineColor(sf::Color(240, 150, 255, 220));
-            }
-            else {
-                m_convexShape.setFillColor(sf::Color(40, 40, 60, 180));
-                m_convexShape.setOutlineColor(sf::Color(80, 85, 120, 160));
             }
             m_convexShape.setOutlineThickness(2.0f);
             window.draw(m_convexShape);
@@ -466,7 +555,7 @@ void CampaignScreen::drawNodes(sf::RenderWindow& window) {
         else {
             float R = hovered ? 20.0f : 17.0f;
 
-            if (nd.isUnlocked && !nd.isCompleted) {
+            if (!nd.isCompleted) {
                 float pulse = (std::sin(m_animTime * 2.5f + (float)i) + 1.0f) * 0.5f;
                 float glowR = R + 8.0f + 4.0f * pulse;
                 sf::Uint8 ga = static_cast<sf::Uint8>(35 + 25 * pulse);
@@ -493,20 +582,13 @@ void CampaignScreen::drawNodes(sf::RenderWindow& window) {
                     drawStar(window, sx, sy, 7.0f, s < nd.bestStars);
                 }
             }
-            else if (nd.isUnlocked) {
+            else {
                 float pulse = (std::sin(m_animTime * 2.5f + (float)i) + 1.0f) * 0.5f;
                 sf::Uint8 a = static_cast<sf::Uint8>(175 + 55 * pulse);
                 m_circleShape.setFillColor(sf::Color(100, 60, 180, a));
                 m_circleShape.setOutlineColor(sf::Color(200, 140, 255, 220));
                 m_circleShape.setOutlineThickness(2.5f);
                 window.draw(m_circleShape);
-            }
-            else {
-                m_circleShape.setFillColor(sf::Color(30, 33, 55, 200));
-                m_circleShape.setOutlineColor(sf::Color(65, 70, 105, 160));
-                m_circleShape.setOutlineThickness(1.5f);
-                window.draw(m_circleShape);
-                drawPadlock(window, cx, cy - R + 2.0f);
             }
         }
     }
@@ -541,6 +623,7 @@ void CampaignScreen::drawParticles(sf::RenderWindow& window) {
 // ---------------------------------------------------------------------------
 void CampaignScreen::drawBackButton(sf::RenderWindow& window) {
     m_rectShape.setSize(sf::Vector2f(m_backBtnW, m_backBtnH));
+    m_rectShape.setOrigin(0.0f, 0.0f);
     m_rectShape.setPosition(m_backBtnX, m_backBtnY);
     m_rectShape.setFillColor(m_backBtnHovered
         ? sf::Color(170, 85, 190, 240)
@@ -561,45 +644,57 @@ void CampaignScreen::drawTooltip(sf::RenderWindow& window, int nodeIdx, sf::Vect
     if (!m_fontLoaded || nodeIdx < 0 || nodeIdx >= m_nodeCount) return;
     const MapNode& nd = m_nodes[nodeIdx];
 
-    float panW = 200.0f, panH = 110.0f;
-    float panX = numClampF(screenPos.x + 20.0f, 5.0f, m_windowSize.x - panW - 5.0f);
-    float panY = numClampF(screenPos.y - 20.0f, 5.0f, m_windowSize.y - panH - 5.0f);
+    std::string titleStr = (nd.label != nullptr) ? std::string(nd.label) : ("VAULT NODE " + std::to_string(nd.id));
+    if (m_tooltipTitle) {
+        m_tooltipTitle->setString(titleStr);
+    }
+
+    float minW = 280.0f;
+    if (m_tooltipTitle) {
+        float tw = m_tooltipTitle->getLocalBounds().width + 32.0f;
+        if (tw > minW) minW = tw;
+    }
+
+    float panW = minW, panH = 136.0f;
+    float panX = numClampF(screenPos.x + 22.0f, 6.0f, m_windowSize.x - panW - 6.0f);
+    float panY = numClampF(screenPos.y - 22.0f, 6.0f, m_windowSize.y - panH - 6.0f);
 
     m_dimOverlay.setFillColor(sf::Color(0, 0, 0, 55));
     window.draw(m_dimOverlay);
 
     m_rectShape.setSize(sf::Vector2f(panW, panH));
+    m_rectShape.setOrigin(0.0f, 0.0f);
     m_rectShape.setPosition(panX, panY);
-    m_rectShape.setFillColor(sf::Color(28, 32, 60, 200));
-    m_rectShape.setOutlineColor(sf::Color(220, 150, 255, 160));
+    m_rectShape.setFillColor(sf::Color(28, 32, 60, 215));
+    m_rectShape.setOutlineColor(sf::Color(220, 150, 255, 180));
     m_rectShape.setOutlineThickness(1.5f);
     window.draw(m_rectShape);
 
     if (m_tooltipTitle) {
-        m_tooltipTitle->setString("VAULT NODE " + std::to_string(nd.id));
-        m_tooltipTitle->setPosition(panX + 10.0f, panY + 8.0f);
+        m_tooltipTitle->setPosition(panX + 14.0f, panY + 10.0f);
         window.draw(*m_tooltipTitle);
     }
 
     if (m_tooltipSub) {
         std::string actStr = "Act " + std::to_string(nd.act);
         if (nd.isBoss) actStr += " - BOSS";
+        if (!nd.implemented) actStr += " (Coming Soon)";
         m_tooltipSub->setString(actStr);
-        m_tooltipSub->setPosition(panX + 10.0f, panY + 36.0f);
+        m_tooltipSub->setPosition(panX + 14.0f, panY + 46.0f);
         window.draw(*m_tooltipSub);
     }
 
     if (nd.isCompleted) {
         for (int s = 0; s < 3; ++s) {
-            drawStar(window, panX + 18.0f + s * 22.0f, panY + 62.0f, 8.0f, s < nd.bestStars);
+            drawStar(window, panX + 24.0f + s * 28.0f, panY + 82.0f, 10.0f, s < nd.bestStars);
         }
     }
 
-    if (nd.isUnlocked && !nd.isCompleted && m_tooltipClickText) {
+    if (!nd.isCompleted && m_tooltipClickText) {
         float pulse = (std::sin(m_animTime * 4.0f) + 1.0f) * 0.5f;
         sf::Uint8 ca = static_cast<sf::Uint8>(160 + 70 * pulse);
         m_tooltipClickText->setFillColor(sf::Color(140, 230, 160, ca));
-        m_tooltipClickText->setPosition(panX + 10.0f, panY + 85.0f);
+        m_tooltipClickText->setPosition(panX + 14.0f, panY + 104.0f);
         window.draw(*m_tooltipClickText);
     }
 }
@@ -632,8 +727,9 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
             int dy = event.mouseMove.y - m_dragStart.y;
             if (numAbs((float)dx) > 4 || numAbs((float)dy) > 4) m_dragMoved = true;
             if (m_dragMoved) {
-                float halfH = m_windowSize.y * 0.5f;
-                float newCY = numClampF(m_viewCenterAtDragStart.y - (float)dy, halfH, MAP_HEIGHT - halfH);
+                float halfH = m_mapView.getSize().y * 0.5f;
+                float worldScaleY = (m_windowSize.y > 1.0f) ? (m_mapView.getSize().y / m_windowSize.y) : 1.0f;
+                float newCY = numClampF(m_viewCenterAtDragStart.y - (float)dy * worldScaleY, halfH, MAP_HEIGHT - halfH);
                 float newCX = m_viewCenterAtDragStart.x;
                 m_mapView.setCenter(newCX, newCY);
             }
@@ -657,14 +753,27 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
             if (!m_dragMoved) {
                 if (onBackBtn) {
                     m_returnToMenu = true;
+                    m_nextScreen = ScreenID::MAIN_MENU;
                     cout << "[CampaignScreen] Back button clicked." << endl;
                 }
-                else if (m_hoveredNode >= 0) {
+                else if (m_hoveredNode >= 0 && m_hoveredNode < m_nodeCount) {
                     const MapNode& nd = m_nodes[m_hoveredNode];
-                    if (nd.isUnlocked) {
-                        m_selectedLevel = nd.id;
-                        cout << "[CampaignScreen] Node " << nd.id << " selected." << endl;
-                        // TODO: transition to GAMEPLAY screen
+                    if (nd.implemented) {
+                        m_selectedLevel = nd.levelId;
+                        cout << "[CampaignScreen] Starting Act " << nd.act
+                             << " levelId=" << nd.levelId << " (" << nd.label << ")" << endl;
+                        if (m_gameplayScreen != nullptr) {
+                            m_gameplayScreen->startCampaignLevel(nd.levelId);
+                        }
+                        m_nextScreen = ScreenID::GAMEPLAY;
+                    }
+                    else {
+                        cout << "[CampaignScreen] Unimplemented Act " << nd.act
+                             << " (" << nd.label << ") clicked." << endl;
+                        if (m_notImplScreen != nullptr) {
+                            m_notImplScreen->setNotImplemented(nd.act, nd.label);
+                        }
+                        m_nextScreen = ScreenID::NOT_IMPLEMENTED;
                     }
                 }
             }
@@ -672,7 +781,7 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
         }
     }
     else if (event.type == sf::Event::MouseWheelScrolled) {
-        float halfH = m_windowSize.y * 0.5f;
+        float halfH = m_mapView.getSize().y * 0.5f;
         sf::Vector2f c = m_mapView.getCenter();
         float newCY = numClampF(c.y - event.mouseWheelScroll.delta * 60.0f, halfH, MAP_HEIGHT - halfH);
         m_mapView.setCenter(c.x, newCY);
@@ -680,6 +789,7 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
     else if (event.type == sf::Event::KeyPressed) {
         if (event.key.code == sf::Keyboard::Escape) {
             m_returnToMenu = true;
+            m_nextScreen = ScreenID::MAIN_MENU;
             cout << "[CampaignScreen] Escape pressed." << endl;
         }
     }
@@ -689,25 +799,30 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 // getNextScreen / resetNextScreen / onEnter
 // ---------------------------------------------------------------------------
 int CampaignScreen::getNextScreen() const {
+    if (m_nextScreen != ScreenID::NONE) return m_nextScreen;
     if (m_returnToMenu) return ScreenID::MAIN_MENU;
     return ScreenID::NONE;
 }
 
 void CampaignScreen::resetNextScreen() {
     m_returnToMenu = false;
+    m_nextScreen = ScreenID::NONE;
 }
 
 void CampaignScreen::onEnter() {
     m_returnToMenu = false;
+    m_nextScreen = ScreenID::NONE;
     m_hoveredNode = -1;
     m_backBtnHovered = false;
     m_isDragging = false;
     m_dragMoved = false;
     m_selectedLevel = -1;
     m_animTime = 0.0f;
-    float halfH = m_windowSize.y * 0.5f;
+    loadProgress();
+    buildPaths();
+    float halfH = m_mapView.getSize().y * 0.5f;
     float startCY = numClampF(MAP_HEIGHT - halfH, halfH, MAP_HEIGHT - halfH);
-    m_mapView.setCenter(m_windowSize.x * 0.5f, startCY);
+    m_mapView.setCenter(m_mapView.getSize().x * 0.5f, startCY);
 }
 
 // ---------------------------------------------------------------------------
@@ -745,7 +860,8 @@ void CampaignScreen::draw(sf::RenderWindow& window) {
     drawParticles(window);
 
     // 8. Header bar
-    m_rectShape.setSize(sf::Vector2f(m_windowSize.x, 90.0f));
+    m_rectShape.setSize(sf::Vector2f(m_windowSize.x, 106.0f));
+    m_rectShape.setOrigin(0.0f, 0.0f);
     m_rectShape.setPosition(0.0f, 0.0f);
     m_rectShape.setFillColor(sf::Color(10, 13, 28, 185));
     m_rectShape.setOutlineThickness(0.0f);
@@ -762,9 +878,8 @@ void CampaignScreen::draw(sf::RenderWindow& window) {
     // 10. Bottom instruction
     if (m_fontLoaded && m_instructionText) window.draw(*m_instructionText);
 
-    // 11. Tooltip (screen coords) — for unlocked/completed nodes
-    if (m_hoveredNode >= 0 && m_hoveredNode < m_nodeCount &&
-        (m_nodes[m_hoveredNode].isUnlocked || m_nodes[m_hoveredNode].isCompleted)) {
+    // 11. Tooltip (screen coords)
+    if (m_hoveredNode >= 0 && m_hoveredNode < m_nodeCount) {
         sf::Vector2f worldPos((float)m_nodes[m_hoveredNode].x, (float)m_nodes[m_hoveredNode].y);
         sf::Vector2i pixPos = window.mapCoordsToPixel(worldPos, m_mapView);
         drawTooltip(window, m_hoveredNode, sf::Vector2f((float)pixPos.x, (float)pixPos.y));

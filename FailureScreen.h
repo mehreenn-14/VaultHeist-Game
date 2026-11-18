@@ -5,12 +5,10 @@
 #include <SFML/Graphics.hpp>
 #include <SFML/Window.hpp>
 #include <SFML/System.hpp>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <cmath>
 #include <iostream>
 #include <fstream>
+#include <string>
 
 class FailureScreen : public Screen {
 public:

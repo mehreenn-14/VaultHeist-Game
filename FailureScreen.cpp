@@ -1,4 +1,5 @@
 #include "FailureScreen.h"
+#include "GameFonts.h"
 #include <iostream>
 #include <fstream>
 #include <cmath>
@@ -161,11 +162,11 @@ namespace {
 // Constructor
 // ---------------------------------------------------------------------------
 FailureScreen::FailureScreen()
-    : m_windowSize(1280.f, 720.f),
+    : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT)),
       m_bgSprite(nullptr), m_hasBgTexture(false),
       m_fontLoaded(false),
-      m_cardX(0.f), m_cardY(0.f), m_cardW(560.f), m_cardH(420.f),
-      m_btnY(0.f), m_btnW(200.f), m_btnH(54.f),
+      m_cardX(0.f), m_cardY(0.f), m_cardW(680.f), m_cardH(500.f),
+      m_btnY(0.f), m_btnW(240.f), m_btnH(62.f),
       m_animTime(0.f),
       m_nextScreen(ScreenID::NONE),
       m_titleShadowText(nullptr), m_titleText(nullptr),
@@ -187,7 +188,7 @@ FailureScreen::FailureScreen()
     m_divider.setFillColor(sf::Color(224, 75, 75, 120));
 
     loadFont("");
-    loadBackground("failure_bg.jpg");
+    loadBackground("intruder.jpg");
     updateLayout(m_windowSize.x, m_windowSize.y);
 }
 
@@ -236,6 +237,9 @@ bool FailureScreen::loadFont(const std::string& fontPath) {
 
     destroyTexts();
 
+    const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
+    const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
+
     auto makeText = [&](const std::string& str, unsigned int sz, sf::Color col, bool bold = false) -> sf::Text* {
         sf::Text* t = new sf::Text(str, m_font, sz);
         t->setFillColor(col);
@@ -243,13 +247,20 @@ bool FailureScreen::loadFont(const std::string& fontPath) {
         return t;
     };
 
-    m_titleShadowText = makeText("ALARM TRIGGERED", 40, sf::Color(120, 20, 30, 150), true);
-    m_titleText       = makeText("ALARM TRIGGERED", 40, sf::Color(224, 75, 75),       true);
-    m_subtitleText    = makeText("GUARDS HAVE ARRIVED.",                   14, sf::Color(160, 180, 225, 200));
-    m_bodyText1       = makeText("Your cover was blown. The alarm meter",  14, sf::Color(160, 180, 225, 200));
-    m_bodyText2       = makeText("reached maximum capacity.",              14, sf::Color(160, 180, 225, 200));
-    m_btnText[0]      = makeText("RETRY",     14, sf::Color::White, true);
-    m_btnText[1]      = makeText("MAIN MENU", 14, sf::Color::White, true);
+    auto makeBodyText = [&](const std::string& str, unsigned int sz, sf::Color col, bool bold = false) -> sf::Text* {
+        sf::Text* t = new sf::Text(str, body, sz);
+        t->setFillColor(col);
+        if (bold) t->setStyle(sf::Text::Bold);
+        return t;
+    };
+
+    m_titleShadowText = makeText("ALARM TRIGGERED", GameFonts::scaleFont(40), sf::Color(120, 20, 30, 150), true);
+    m_titleText       = makeText("ALARM TRIGGERED", GameFonts::scaleFont(40), sf::Color(224, 75, 75),       true);
+    m_subtitleText    = makeBodyText("GUARDS HAVE ARRIVED.",                   GameFonts::scaleFont(14), sf::Color(160, 180, 225, 200));
+    m_bodyText1       = makeBodyText("Your cover was blown. The alarm meter",  GameFonts::scaleFont(14), sf::Color(160, 180, 225, 200));
+    m_bodyText2       = makeBodyText("reached maximum capacity.",              GameFonts::scaleFont(14), sf::Color(160, 180, 225, 200));
+    m_btnText[0]      = makeBodyText("RETRY",       GameFonts::scaleFont(14), sf::Color::White, true);
+    m_btnText[1]      = makeBodyText("BACK TO MAP", GameFonts::scaleFont(14), sf::Color::White, true);
 
     updateLayout(m_windowSize.x, m_windowSize.y);
     return true;
@@ -259,8 +270,13 @@ bool FailureScreen::loadFont(const std::string& fontPath) {
 // loadBackground
 // ---------------------------------------------------------------------------
 bool FailureScreen::loadBackground(const std::string& texturePath) {
-    std::string candidates[2] = { texturePath, "assets/" + texturePath };
-    for (int i = 0; i < 2; ++i) {
+    std::string candidates[4] = {
+        texturePath,
+        "assets/Backgrounds/" + texturePath,
+        "../assets/Backgrounds/" + texturePath,
+        "../../assets/Backgrounds/" + texturePath
+    };
+    for (int i = 0; i < 4; ++i) {
         if (fileExists(candidates[i]) && m_bgTexture.loadFromFile(candidates[i])) {
             m_bgTexture.setSmooth(true);
             delete m_bgSprite;
@@ -304,12 +320,12 @@ void FailureScreen::updateLayout(float winW, float winH) {
                                  winH / static_cast<float>(texSize.y));
     }
 
-    // Card (560 x 420, centred)
-    m_cardW = numMin(560.f, winW * 0.9f);
-    m_cardH = numMin(420.f, winH * 0.9f);
+    // Card (680 x 500, centred)
+    m_cardW = numMin(680.f, winW * 0.9f);
+    m_cardH = numMin(500.f, winH * 0.9f);
     m_cardX = (winW - m_cardW) * 0.5f;
     m_cardY = (winH - m_cardH) * 0.5f;
-    float cardRadius = 22.f;
+    float cardRadius = 24.f;
 
     drawGlassPanel(m_cardGlowVA, m_cardBodyVA, m_cardOutlineVA,
                    m_cardX, m_cardY, m_cardW, m_cardH, cardRadius);
@@ -317,14 +333,14 @@ void FailureScreen::updateLayout(float winW, float winH) {
     // Red divider (under subtitle)
     m_divider.setSize(sf::Vector2f(m_cardW * 0.6f, 2.f));
     m_divider.setOrigin(m_divider.getSize().x * 0.5f, 0.f);
-    m_divider.setPosition(m_cardX + m_cardW * 0.5f, m_cardY + 135.f);
+    m_divider.setPosition(m_cardX + m_cardW * 0.5f, m_cardY + 165.f);
 
-    // Buttons:  2 × 200 wide + 20 gap = 420 total
-    float totalBtnW = m_btnW * 2.f + 20.f; // 420
+    // Buttons
+    float totalBtnW = m_btnW * 2.f + 26.f;
     float startX    = (winW - totalBtnW) * 0.5f;
     m_btnX[0] = startX;
-    m_btnX[1] = startX + m_btnW + 20.f;
-    m_btnY    = m_cardY + m_cardH - 90.f;
+    m_btnX[1] = startX + m_btnW + 26.f;
+    m_btnY    = m_cardY + m_cardH - 104.f;
 
     updateButtonVisuals(0);
     updateButtonVisuals(1);
@@ -340,15 +356,13 @@ void FailureScreen::updateLayout(float winW, float winH) {
 
         float cardCX = m_cardX + m_cardW * 0.5f;
 
-        // Title (shadow offset +3)
-        centerTextX(m_titleShadowText, cardCX + 3.f, m_cardY + 40.f + 3.f);
-        centerTextX(m_titleText,       cardCX,        m_cardY + 40.f);
+        centerTextX(m_titleShadowText, cardCX + 3.f, m_cardY + 48.f + 3.f);
+        centerTextX(m_titleText,       cardCX,        m_cardY + 48.f);
 
-        centerTextX(m_subtitleText, cardCX, m_cardY + 105.f);
-        // divider already set above at cardY+135
+        centerTextX(m_subtitleText, cardCX, m_cardY + 128.f);
 
-        centerTextX(m_bodyText1, cardCX, m_cardY + 160.f);
-        centerTextX(m_bodyText2, cardCX, m_cardY + 185.f);
+        centerTextX(m_bodyText1, cardCX, m_cardY + 198.f);
+        centerTextX(m_bodyText2, cardCX, m_cardY + 230.f);
 
         // Button texts – centred in each button
         for (int i = 0; i < 2; ++i) {
@@ -449,8 +463,8 @@ void FailureScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
                         cout << "[FailureScreen] Retry" << endl;
                         m_nextScreen = ScreenID::GAMEPLAY;
                     } else {
-                        cout << "[FailureScreen] Main Menu" << endl;
-                        m_nextScreen = ScreenID::STARTUP;
+                        cout << "[FailureScreen] Back to Map" << endl;
+                        m_nextScreen = ScreenID::CAMPAIGN_MAP;
                     }
                 }
                 m_isPressed[i] = false;
@@ -465,8 +479,8 @@ void FailureScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
         }
         else if (event.key.code == sf::Keyboard::Escape ||
                  event.key.code == sf::Keyboard::M) {
-            cout << "[FailureScreen] Main Menu (keyboard)" << endl;
-            m_nextScreen = ScreenID::STARTUP;
+            cout << "[FailureScreen] Back to Map (keyboard)" << endl;
+            m_nextScreen = ScreenID::CAMPAIGN_MAP;
         }
     }
 }
