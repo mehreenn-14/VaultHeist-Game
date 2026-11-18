@@ -16,7 +16,9 @@ namespace ScreenID {
     static const int MAIN_MENU   = 6;
     static const int ENDLESS     = 7;
     static const int LEADERBOARD = 8;
-    static const int SETTINGS    = 9;
+    static const int SETTINGS        = 9;
+    static const int FAILURE         = 10;
+    static const int NOT_IMPLEMENTED = 11;
 }
 
 class Screen {

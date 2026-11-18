@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Screen.h"
+#include "Renderer.h"
 #include <SFML/Graphics.hpp>
 #include <SFML/Window.hpp>
 #include <SFML/System.hpp>
@@ -28,6 +29,8 @@ public:
     int  getNextScreen() const override;
     void resetNextScreen() override;
     void onEnter() override;
+
+    void setNotImplemented(int actId, const std::string& label);
 
 private:
     void updateLayout(float windowWidth, float windowHeight);
@@ -59,4 +62,9 @@ private:
     sf::Text* m_comingText;
     sf::Text* m_bodyText;
     sf::Text* m_btnText;
+
+    bool        m_notImplementedMode;
+    int         m_pendingActId;
+    std::string m_pendingLabel;
+    Renderer    m_renderer;
 };

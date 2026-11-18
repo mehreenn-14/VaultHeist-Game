@@ -1,4 +1,5 @@
 #include "PauseMenu.h"
+#include "GameFonts.h"
 #include <iostream>
 #include <fstream>
 #include <cmath>
@@ -8,10 +9,10 @@ using namespace std;
 // ---------------------------------------------------------------------------
 // Static member definitions
 // ---------------------------------------------------------------------------
-const float PauseMenu::m_cardW    = 420.f;
-const float PauseMenu::m_cardH    = 360.f;
-const float PauseMenu::m_btnW     = 300.f;
-const float PauseMenu::m_btnH     = 52.f;
+const float PauseMenu::m_cardW    = 520.f;
+const float PauseMenu::m_cardH    = 440.f;
+const float PauseMenu::m_btnW     = 360.f;
+const float PauseMenu::m_btnH     = 62.f;
 
 // ---------------------------------------------------------------------------
 // Anonymous-namespace helpers (match StartupScreen.cpp style)
@@ -174,7 +175,7 @@ namespace {
 // Constructor
 // ---------------------------------------------------------------------------
 PauseMenu::PauseMenu()
-    : m_windowSize(1280.f, 720.f),
+    : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT)),
       m_overlayAlpha(0.f),
       m_openTimer(0.f),
       m_closeRequested(false),
@@ -249,13 +250,16 @@ bool PauseMenu::loadFont(const std::string& fontPath) {
 
     destroyTexts();
 
+    const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
+    const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
+
     // Title
-    m_titleText = new sf::Text("PAUSED", m_font, 36);
+    m_titleText = new sf::Text("PAUSED", m_font, GameFonts::scaleFont(36));
     m_titleText->setFillColor(sf::Color(250, 156, 223));
     m_titleText->setStyle(sf::Text::Bold);
 
     // Hint
-    m_hintText = new sf::Text("ESC to resume", m_font, 10);
+    m_hintText = new sf::Text("ESC to resume", body, GameFonts::scaleFont(12));
     m_hintText->setFillColor(sf::Color(160, 180, 225, 200));
 
     // Button labels
@@ -266,7 +270,7 @@ bool PauseMenu::loadFont(const std::string& fontPath) {
         sf::Color(250, 156, 223, 255)
     };
     for (int i = 0; i < BTN_COUNT; ++i) {
-        m_btnText[i] = new sf::Text(labels[i], m_font, 14);
+        m_btnText[i] = new sf::Text(labels[i], body, GameFonts::scaleFont(15));
         m_btnText[i]->setFillColor(btnColors[i]);
         m_btnText[i]->setStyle(sf::Text::Bold);
     }
@@ -321,21 +325,21 @@ void PauseMenu::updateLayout(float winW, float winH) {
 
     // Buttons
     m_btnX = (winW - m_btnW) * 0.5f;
-    m_btnY[0] = m_cardY + 150.f;
-    m_btnY[1] = m_cardY + 216.f;   // 150 + 52 + 14
-    m_btnY[2] = m_cardY + 282.f;   // 216 + 52 + 14
+    m_btnY[0] = m_cardY + 178.f;
+    m_btnY[1] = m_cardY + 256.f;
+    m_btnY[2] = m_cardY + 334.f;
 
     // Title glow circle
-    m_titleGlow.setRadius(120.f);
-    m_titleGlow.setOrigin(120.f, 120.f);
-    m_titleGlow.setPosition(winW * 0.5f, m_cardY + 70.f);
+    m_titleGlow.setRadius(135.f);
+    m_titleGlow.setOrigin(135.f, 135.f);
+    m_titleGlow.setPosition(winW * 0.5f, m_cardY + 84.f);
     m_titleGlow.setFillColor(sf::Color(250, 156, 223, 20));
     m_titleGlow.setOutlineThickness(0.f);
 
     // Divider
-    m_divider.setSize(sf::Vector2f(300.f, 1.5f));
-    m_divider.setOrigin(150.f, 0.f);
-    m_divider.setPosition(winW * 0.5f, m_cardY + 110.f);
+    m_divider.setSize(sf::Vector2f(360.f, 1.5f));
+    m_divider.setOrigin(180.f, 0.f);
+    m_divider.setPosition(winW * 0.5f, m_cardY + 134.f);
     m_divider.setFillColor(sf::Color(255, 235, 248, 45));
 
     for (int i = 0; i < BTN_COUNT; ++i)
@@ -566,7 +570,7 @@ bool PauseMenu::isCloseRequested() const {
     return m_closeRequested;
 }
 
-PauseAction PauseMenu::getAction() const {
+int PauseMenu::getAction() const {
     return m_action;
 }
 

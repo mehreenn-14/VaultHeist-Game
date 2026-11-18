@@ -1,5 +1,6 @@
 #include "PlaceholderScreen.h"
 #include "StartupScreen.h"
+#include "ScoreSystem.h"
 #include "GameFonts.h"
 #include <iostream>
 #include <fstream>
@@ -19,14 +20,17 @@ namespace {
 
 PlaceholderScreen::PlaceholderScreen(const std::string& title)
     : m_title(title)
-    , m_windowSize(1280.0f, 720.0f)
+    , m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT))
     , m_fontLoaded(false)
-    , m_panelX(0.0f), m_panelY(0.0f), m_panelW(640.0f), m_panelH(340.0f), m_panelR(24.0f)
-    , m_btnX(0.0f), m_btnY(0.0f), m_btnW(320.0f), m_btnH(52.0f)
+    , m_panelX(0.0f), m_panelY(0.0f), m_panelW(780.0f), m_panelH(420.0f), m_panelR(26.0f)
+    , m_btnX(0.0f), m_btnY(0.0f), m_btnW(360.0f), m_btnH(60.0f)
     , m_btnHovered(false)
     , m_btnPressed(false)
     , m_nextScreen(ScreenID::NONE)
     , m_titleText(nullptr), m_comingText(nullptr), m_bodyText(nullptr), m_btnText(nullptr)
+    , m_notImplementedMode(false)
+    , m_pendingActId(1)
+    , m_pendingLabel("")
 {
     m_solidBackground.setFillColor(sf::Color(10, 13, 28));
 
@@ -68,24 +72,24 @@ bool PlaceholderScreen::loadFont(const std::string& fontPath) {
         return false;
     }
 
-    const sf::Font* bodyFont = GameFonts::explanationFont();
+    const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
     const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
 
     destroyTexts();
 
-    m_titleText = new sf::Text(m_title, m_font, 38);
+    m_titleText = new sf::Text(m_title, m_font, GameFonts::scaleFont(38));
     m_titleText->setStyle(sf::Text::Bold);
     m_titleText->setFillColor(sf::Color(250, 156, 223));
     m_titleText->setOutlineThickness(1.5f);
     m_titleText->setOutlineColor(sf::Color(95, 30, 95, 210));
 
-    m_comingText = new sf::Text("COMING SOON", m_font, 28);
+    m_comingText = new sf::Text("COMING SOON", body, GameFonts::scaleFont(28));
     m_comingText->setFillColor(sf::Color(245, 200, 90, 240));
 
-    m_bodyText = new sf::Text("This vault wing is still under construction.", body, 18);
+    m_bodyText = new sf::Text("This vault wing is still under construction.", body, GameFonts::scaleFont(18));
     m_bodyText->setFillColor(sf::Color(200, 210, 238, 220));
 
-    m_btnText = new sf::Text("BACK TO MENU", m_font, 19);
+    m_btnText = new sf::Text("BACK TO MENU", body, GameFonts::scaleFont(19));
     m_btnText->setStyle(sf::Text::Bold);
     m_btnText->setFillColor(sf::Color(245, 240, 252, 245));
 
@@ -99,8 +103,8 @@ void PlaceholderScreen::updateLayout(float windowWidth, float windowHeight) {
     m_solidBackground.setSize(m_windowSize);
     m_solidBackground.setPosition(0.0f, 0.0f);
 
-    m_panelW = phMin(640.0f, windowWidth - 80.0f);
-    m_panelH = phMin(340.0f, windowHeight - 120.0f);
+    m_panelW = phMin(780.0f, windowWidth - 80.0f);
+    m_panelH = phMin(420.0f, windowHeight - 120.0f);
     m_panelX = (windowWidth - m_panelW) * 0.5f;
     m_panelY = (windowHeight - m_panelH) * 0.5f;
 
@@ -113,10 +117,10 @@ void PlaceholderScreen::updateLayout(float windowWidth, float windowHeight) {
                                                sf::Color(245, 200, 90, 150),
                                                sf::Color(250, 156, 223, 130), 12);
 
-    m_btnW = phMin(320.0f, m_panelW - 120.0f);
-    m_btnH = 52.0f;
+    m_btnW = phMin(360.0f, m_panelW - 120.0f);
+    m_btnH = 60.0f;
     m_btnX = m_panelX + (m_panelW - m_btnW) * 0.5f;
-    m_btnY = m_panelY + m_panelH - 88.0f;
+    m_btnY = m_panelY + m_panelH - 96.0f;
     rebuildButton();
 
     if (!m_fontLoaded) return;
@@ -129,8 +133,8 @@ void PlaceholderScreen::updateLayout(float windowWidth, float windowHeight) {
     };
 
     placeCenter(m_titleText,  windowWidth * 0.5f, m_panelY + 46.0f);
-    placeCenter(m_comingText, windowWidth * 0.5f, m_panelY + 124.0f);
-    placeCenter(m_bodyText,   windowWidth * 0.5f, m_panelY + 172.0f);
+    placeCenter(m_comingText, windowWidth * 0.5f, m_panelY + 132.0f);
+    placeCenter(m_bodyText,   windowWidth * 0.5f, m_panelY + 188.0f);
 
     if (m_btnText != nullptr) {
         sf::FloatRect b = m_btnText->getLocalBounds();
@@ -164,8 +168,14 @@ void PlaceholderScreen::rebuildButton() {
                                                2.0f + t, outlineCol, outlineCol, 14);
 }
 
+void PlaceholderScreen::setNotImplemented(int actId, const std::string& label) {
+    m_notImplementedMode = true;
+    m_pendingActId = actId;
+    m_pendingLabel = label;
+}
+
 void PlaceholderScreen::goBack() {
-    m_nextScreen = ScreenID::MAIN_MENU;
+    m_nextScreen = m_notImplementedMode ? ScreenID::CAMPAIGN_MAP : ScreenID::MAIN_MENU;
 }
 
 void PlaceholderScreen::update(float dt) {
@@ -227,6 +237,32 @@ void PlaceholderScreen::onEnter() {
     m_btnHovered = false;
     m_btnPressed = false;
     rebuildButton();
+
+    if (m_title == "LEADERBOARD" && m_comingText != nullptr && m_bodyText != nullptr) {
+        ScoreSystem sc;
+        sc.loadLeaderboard("leaderboard.dat");
+        m_comingText->setString("TOP ENDLESS SURVIVAL RUNS");
+        m_comingText->setCharacterSize(GameFonts::scaleFont(18u));
+        string textLines = "";
+        int cnt = sc.getLeaderboardCount();
+        if (cnt == 0) {
+            textLines = "No survival runs recorded yet. Play ENDLESS mode from Main Menu!";
+        } else {
+            int maxShow = cnt < 5 ? cnt : 5;
+            for (int i = 0; i < maxShow; ++i) {
+                const LeaderboardEntry* e = sc.getLeaderboardEntry(i);
+                if (e != nullptr) {
+                    textLines += to_string(i + 1) + ". " + e->playerName +
+                        " | Score: " + to_string(e->score) +
+                        " | Time: " + to_string(e->survivalSeconds) +
+                        "s | Ops: " + to_string(e->operationsCompleted) + "\n";
+                }
+            }
+        }
+        m_bodyText->setCharacterSize(GameFonts::scaleFont(14u));
+        m_bodyText->setString(textLines);
+        updateLayout(m_windowSize.x, m_windowSize.y);
+    }
 }
 
 void PlaceholderScreen::draw(sf::RenderWindow& window) {
@@ -234,6 +270,13 @@ void PlaceholderScreen::draw(sf::RenderWindow& window) {
     if (phAbs((float)curSize.x - m_windowSize.x) > 1.0f ||
         phAbs((float)curSize.y - m_windowSize.y) > 1.0f) {
         updateLayout((float)curSize.x, (float)curSize.y);
+    }
+
+    if (m_notImplementedMode && m_fontLoaded) {
+        m_renderer.drawNotImplemented(window, m_font, m_pendingActId, m_pendingLabel,
+            m_windowSize.x, m_windowSize.y, m_btnHovered,
+            m_btnX, m_btnY, m_btnW, m_btnH);
+        return;
     }
 
     window.draw(m_solidBackground);

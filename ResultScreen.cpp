@@ -1,9 +1,10 @@
 #include "ResultScreen.h"
+#include "GameplayScreen.h"
+#include "GameFonts.h"
 #include <iostream>
 #include <fstream>
 #include <cmath>
-#include <cstdio>
-#include <cstring>
+#include <string>
 
 using namespace std;
 
@@ -127,24 +128,31 @@ namespace {
 // Constructor / Destructor
 // ---------------------------------------------------------------------------
 ResultScreen::ResultScreen()
-    : m_windowSize(1280.0f, 720.0f),
+    : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT)),
       m_bgSprite(nullptr), m_hasBgTexture(false),
-      m_cardX(0.0f), m_cardY(0.0f), m_cardW(620.0f), m_cardH(520.0f),
-      m_btnY(0.0f), m_btnW(170.0f), m_btnH(54.0f),
-      m_starAnimTimer(0.0f),
-      m_score(0), m_steps(0), m_optimal(0), m_starsEarned(0),
-      m_nextScreen(ScreenID::NONE),
+      m_failBgSprite(nullptr), m_hasFailBgTexture(false),
       m_fontLoaded(false),
+      m_cardX(0.0f), m_cardY(0.0f), m_cardW(760.0f), m_cardH(620.0f),
+      m_activeBtnCount(2),
+      m_btnY(0.0f), m_btnW(240.0f), m_btnH(62.0f),
+      m_starAnimTimer(0.0f),
+      m_score(0), m_steps(0), m_optimal(0), m_penalties(0), m_starsEarned(0),
+      m_levelName("LEVEL 3.1"),
+      m_isWin(true),
+      m_currentLevelId(10),
+      m_nextLevelId(11),
+      m_isEndless(false),
+      m_gameplayScreen(nullptr),
+      m_sourceGameplayScreen(nullptr),
+      m_nextScreen(ScreenID::NONE),
       m_levelNameText(nullptr),
       m_titleShadowText(nullptr), m_titleText(nullptr),
       m_subtitleText(nullptr),
       m_scoreText(nullptr), m_stepsText(nullptr), m_optimalText(nullptr)
 {
-    // Default level name
-    strncpy_s(m_levelName, sizeof(m_levelName), "LEVEL 1", _TRUNCATE);
-
     // Zeroise button arrays
     for (int i = 0; i < 3; ++i) {
+        m_btnActions[i]   = BTN_NONE;
         m_btnX[i]         = 0.0f;
         m_hoverProgress[i]= 0.0f;
         m_isHovered[i]    = false;
@@ -155,38 +163,131 @@ ResultScreen::ResultScreen()
     // Background rects
     m_solidBackground.setFillColor(sf::Color(10, 13, 28));
     m_tintRect.setFillColor(sf::Color(10, 13, 28, 175));
+    m_failTintRect.setFillColor(sf::Color(120, 20, 30, 130));
     m_divider.setFillColor(sf::Color(255, 235, 248, 45));
 
     // Initialise star shapes (geometry only; colours set in updateLayout)
     for (int i = 0; i < 3; ++i) {
-        buildStarShape(m_stars[i], 36.0f);
-        m_starGlows[i].setRadius(52.0f);
-        m_starGlows[i].setOrigin(52.0f, 52.0f);
+        buildStarShape(m_stars[i], 44.0f);
+        m_starGlows[i].setRadius(62.0f);
+        m_starGlows[i].setOrigin(62.0f, 62.0f);
     }
 
     loadFont("");
-    loadBackground("result_bg.jpg");
-    updateLayout(1280.0f, 720.0f);
+    loadBackground("result_screen.jpg");
+    loadFailBackground("intruder.jpg");
+    configureButtons();
+    updateLayout(m_windowSize.x, m_windowSize.y);
 }
 
 ResultScreen::~ResultScreen() {
     destroyTexts();
     delete m_bgSprite;
+    delete m_failBgSprite;
+}
+
+void ResultScreen::setGameplayScreen(GameplayScreen* gpScreen) {
+    m_gameplayScreen = gpScreen;
 }
 
 // ---------------------------------------------------------------------------
 // setResult
 // ---------------------------------------------------------------------------
-void ResultScreen::setResult(int score, int steps, int optimal, int stars, const char* levelName) {
-    m_score       = score;
-    m_steps       = steps;
-    m_optimal     = optimal;
-    m_starsEarned = numClampInt(stars, 0, 3);
+void ResultScreen::setResult(int score, int steps, int optimal, int stars, const char* levelName,
+                             int penalties, bool isWin, int currentLevelId, int nextLevelId,
+                             bool isEndless, GameplayScreen* sourceGameplay) {
+    m_score                = score;
+    m_steps                = steps;
+    m_optimal              = optimal;
+    m_penalties            = penalties;
+    m_isWin                = isWin;
+    m_starsEarned          = isWin ? numClampInt(stars, 0, 3) : 0;
+    m_currentLevelId       = currentLevelId;
+    m_nextLevelId          = nextLevelId;
+    m_isEndless            = isEndless;
+    m_sourceGameplayScreen = sourceGameplay;
 
-    strncpy_s(m_levelName, sizeof(m_levelName), levelName ? levelName : "", _TRUNCATE);
+    m_levelName = levelName ? levelName : "";
 
+    configureButtons();
     if (m_fontLoaded) {
         updateStatsTexts();
+        updateLayout(m_windowSize.x, m_windowSize.y);
+    }
+}
+
+void ResultScreen::configureButtons() {
+    for (int i = 0; i < 3; ++i) {
+        m_btnActions[i] = BTN_NONE;
+    }
+
+    if (m_isEndless) {
+        // ENDLESS is the last level of Act 3: no [Next Level], only [Back to Map]
+        m_activeBtnCount = 1;
+        m_btnActions[0]  = BTN_BACK_TO_MAP;
+    } else if (m_isWin) {
+        if (m_nextLevelId != -1) {
+            m_activeBtnCount = 2;
+            m_btnActions[0]  = BTN_NEXT_LEVEL;
+            m_btnActions[1]  = BTN_BACK_TO_MAP;
+        } else {
+            m_activeBtnCount = 1;
+            m_btnActions[0]  = BTN_BACK_TO_MAP;
+        }
+    } else {
+        // Level failed: [Retry] + [Back to Map] (no [Next Level])
+        m_activeBtnCount = 2;
+        m_btnActions[0]  = BTN_RETRY;
+        m_btnActions[1]  = BTN_BACK_TO_MAP;
+    }
+
+    if (m_fontLoaded) {
+        for (int i = 0; i < 3; ++i) {
+            if (!m_btnText[i]) continue;
+            if (m_btnActions[i] == BTN_NEXT_LEVEL) {
+                m_btnText[i]->setString("NEXT LEVEL");
+                m_btnText[i]->setFillColor(sf::Color(255, 225, 95));
+            } else if (m_btnActions[i] == BTN_RETRY) {
+                m_btnText[i]->setString("RETRY");
+                m_btnText[i]->setFillColor(sf::Color::White);
+            } else if (m_btnActions[i] == BTN_BACK_TO_MAP) {
+                m_btnText[i]->setString("BACK TO MAP");
+                m_btnText[i]->setFillColor(sf::Color::White);
+            } else {
+                m_btnText[i]->setString("");
+            }
+        }
+    }
+}
+
+void ResultScreen::activateButtonAction(int action) {
+    if (action == BTN_NEXT_LEVEL) {
+        if (m_nextLevelId != -1) {
+            GameplayScreen* targetGp = (m_gameplayScreen != nullptr) ? m_gameplayScreen : m_sourceGameplayScreen;
+            cout << "[ResultScreen] Next Level requested -> levelId=" << m_nextLevelId << endl;
+            if (targetGp != nullptr) {
+                targetGp->startCampaignLevel(m_nextLevelId);
+            }
+            m_nextScreen = ScreenID::GAMEPLAY;
+        }
+    } else if (action == BTN_RETRY) {
+        GameplayScreen* targetGp = (m_sourceGameplayScreen != nullptr) ? m_sourceGameplayScreen : m_gameplayScreen;
+        cout << "[ResultScreen] Retry requested -> levelId=" << m_currentLevelId << endl;
+        if (targetGp != nullptr) {
+            targetGp->startCampaignLevel(m_currentLevelId);
+        }
+        m_nextScreen = (m_sourceGameplayScreen != nullptr && m_sourceGameplayScreen != m_gameplayScreen)
+            ? ScreenID::ENDLESS
+            : ScreenID::GAMEPLAY;
+    } else if (action == BTN_BACK_TO_MAP) {
+        if (m_isEndless) {
+            GameplayScreen* srcGp = (m_sourceGameplayScreen != nullptr) ? m_sourceGameplayScreen : m_gameplayScreen;
+            if (srcGp != nullptr && srcGp->getLevelManager() != nullptr) {
+                srcGp->getLevelManager()->saveEndlessRunToLeaderboard();
+            }
+        }
+        cout << "[ResultScreen] Back to Map requested" << endl;
+        m_nextScreen = ScreenID::CAMPAIGN_MAP;
     }
 }
 
@@ -237,54 +338,59 @@ bool ResultScreen::loadFont(const std::string& fontPath) {
 
     destroyTexts();
 
+    const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
+    const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
+
     // Level name label (top of card)
-    m_levelNameText = new sf::Text("", m_font, 12);
-    m_levelNameText->setFillColor(sf::Color(160, 180, 225, 200));
+    m_levelNameText = new sf::Text("", body, GameFonts::scaleFont(14));
+    m_levelNameText->setFillColor(sf::Color(180, 198, 235, 220));
 
     // Title shadow + title
-    m_titleShadowText = new sf::Text("LEVEL COMPLETE", m_font, 44);
+    m_titleShadowText = new sf::Text("LEVEL COMPLETE", m_font, GameFonts::scaleFont(44));
     m_titleShadowText->setFillColor(sf::Color(245, 166, 35, 120));
     m_titleShadowText->setStyle(sf::Text::Bold);
 
-    m_titleText = new sf::Text("LEVEL COMPLETE", m_font, 44);
+    m_titleText = new sf::Text("LEVEL COMPLETE", m_font, GameFonts::scaleFont(44));
     m_titleText->setFillColor(sf::Color(255, 215, 0));
     m_titleText->setStyle(sf::Text::Bold);
 
     // Subtitle
-    m_subtitleText = new sf::Text("V A U L T   C L E A R E D", m_font, 12);
-    m_subtitleText->setFillColor(sf::Color(160, 180, 225, 200));
+    m_subtitleText = new sf::Text("V A U L T   C L E A R E D", body, GameFonts::scaleFont(14));
+    m_subtitleText->setFillColor(sf::Color(180, 198, 235, 220));
 
     // Stats texts
-    m_scoreText   = new sf::Text("", m_font, 18);
+    m_scoreText   = new sf::Text("", body, GameFonts::scaleFont(19));
     m_scoreText->setFillColor(sf::Color::White);
 
-    m_stepsText   = new sf::Text("", m_font, 18);
+    m_stepsText   = new sf::Text("", body, GameFonts::scaleFont(19));
     m_stepsText->setFillColor(sf::Color::White);
 
-    m_optimalText = new sf::Text("", m_font, 18);
+    m_optimalText = new sf::Text("", body, GameFonts::scaleFont(19));
     m_optimalText->setFillColor(sf::Color::White);
 
-    // Button labels: [0]=RETRY, [1]=NEXT LEVEL (gold), [2]=MAIN MENU
-    const char* btnLabels[3] = { "RETRY", "NEXT LEVEL", "MAIN MENU" };
     for (int i = 0; i < 3; ++i) {
-        m_btnText[i] = new sf::Text(btnLabels[i], m_font, 16);
+        m_btnText[i] = new sf::Text("", body, GameFonts::scaleFont(17));
         m_btnText[i]->setFillColor(sf::Color::White);
         m_btnText[i]->setStyle(sf::Text::Bold);
     }
-    // "NEXT LEVEL" gets gold
-    m_btnText[1]->setFillColor(sf::Color(255, 215, 0));
 
+    configureButtons();
     updateStatsTexts();
     updateLayout(m_windowSize.x, m_windowSize.y);
     return true;
 }
 
 // ---------------------------------------------------------------------------
-// loadBackground
+// loadBackground / loadFailBackground
 // ---------------------------------------------------------------------------
 bool ResultScreen::loadBackground(const std::string& texturePath) {
-    std::string candidates[2] = { texturePath, "assets/" + texturePath };
-    for (int i = 0; i < 2; ++i) {
+    std::string candidates[4] = {
+        texturePath,
+        "assets/Backgrounds/" + texturePath,
+        "../assets/Backgrounds/" + texturePath,
+        "../../assets/Backgrounds/" + texturePath
+    };
+    for (int i = 0; i < 4; ++i) {
         if (fileExists(candidates[i]) && m_bgTexture.loadFromFile(candidates[i])) {
             m_bgTexture.setSmooth(true);
             delete m_bgSprite;
@@ -304,37 +410,85 @@ bool ResultScreen::loadBackground(const std::string& texturePath) {
     return false;
 }
 
+bool ResultScreen::loadFailBackground(const std::string& texturePath) {
+    std::string candidates[4] = {
+        texturePath,
+        "assets/Backgrounds/" + texturePath,
+        "../assets/Backgrounds/" + texturePath,
+        "../../assets/Backgrounds/" + texturePath
+    };
+    for (int i = 0; i < 4; ++i) {
+        if (fileExists(candidates[i]) && m_failBgTexture.loadFromFile(candidates[i])) {
+            m_failBgTexture.setSmooth(true);
+            delete m_failBgSprite;
+            m_failBgSprite = new sf::Sprite(m_failBgTexture);
+            m_hasFailBgTexture = true;
+            sf::Vector2u texSize = m_failBgTexture.getSize();
+            if (texSize.x > 0 && texSize.y > 0) {
+                m_failBgSprite->setScale(
+                    m_windowSize.x / static_cast<float>(texSize.x),
+                    m_windowSize.y / static_cast<float>(texSize.y));
+            }
+            return true;
+        }
+    }
+    m_hasFailBgTexture = false;
+    return false;
+}
+
 // ---------------------------------------------------------------------------
 // updateStatsTexts  — format stats and re-centre them in the card
 // ---------------------------------------------------------------------------
 void ResultScreen::updateStatsTexts() {
     if (!m_fontLoaded) return;
 
-    char buf[64];
+    if (m_titleText && m_titleShadowText) {
+        if (m_isWin) {
+            m_titleText->setString("LEVEL COMPLETE");
+            m_titleShadowText->setString("LEVEL COMPLETE");
+            m_titleText->setFillColor(sf::Color(255, 215, 0));
+            m_titleShadowText->setFillColor(sf::Color(245, 166, 35, 120));
+        } else {
+            const char* failTitle = m_isEndless ? "ENDLESS RUN OVER" : "ALARM TRIGGERED";
+            m_titleText->setString(failTitle);
+            m_titleShadowText->setString(failTitle);
+            m_titleText->setFillColor(sf::Color(235, 80, 85));
+            m_titleShadowText->setFillColor(sf::Color(120, 20, 30, 150));
+        }
+    }
+
+    if (m_subtitleText) {
+        if (m_isWin) {
+            m_subtitleText->setString("V A U L T   C L E A R E D");
+        } else if (m_isEndless) {
+            m_subtitleText->setString("S U R V I V A L   R U N   S A V E D");
+        } else {
+            m_subtitleText->setString("G U A R D S   H A V E   A R R I V E D");
+        }
+    }
 
     if (m_scoreText) {
-        snprintf(buf, sizeof(buf), "Score:     %d", m_score);
-        m_scoreText->setString(buf);
+        m_scoreText->setString("Score:     " + to_string(m_score));
     }
 
     if (m_stepsText) {
-        // Check how close the player was to optimal
-        if (m_optimal > 0 && m_steps <= m_optimal) {
-            snprintf(buf, sizeof(buf), "Steps:     %d  [PERFECT]", m_steps);
+        if (!m_isWin) {
+            m_stepsText->setString("Alarm Steps: " + to_string(m_steps) + "  [ALARM FULL]");
+            m_stepsText->setFillColor(sf::Color(245, 115, 120));
+        } else if (m_optimal > 0 && m_steps <= m_optimal) {
+            m_stepsText->setString("Steps:     " + to_string(m_steps) + "  [PERFECT]");
             m_stepsText->setFillColor(sf::Color(100, 255, 160));
         } else if (m_optimal > 0 && m_steps <= m_optimal + m_optimal / 2) {
-            snprintf(buf, sizeof(buf), "Steps:     %d  [GOOD]", m_steps);
+            m_stepsText->setString("Steps:     " + to_string(m_steps) + "  [GOOD]");
             m_stepsText->setFillColor(sf::Color(200, 240, 120));
         } else {
-            snprintf(buf, sizeof(buf), "Steps:     %d", m_steps);
+            m_stepsText->setString("Steps:     " + to_string(m_steps));
             m_stepsText->setFillColor(sf::Color::White);
         }
-        m_stepsText->setString(buf);
     }
 
     if (m_optimalText) {
-        snprintf(buf, sizeof(buf), "Optimal:   %d", m_optimal);
-        m_optimalText->setString(buf);
+        m_optimalText->setString("Optimal:   " + to_string(m_optimal) + "   |   Penalties: " + to_string(m_penalties));
     }
 
     if (m_levelNameText) {
@@ -352,10 +506,13 @@ void ResultScreen::updateStatsTexts() {
             txt->setPosition(cardCenterX, topY);
         };
 
-        centerText(m_levelNameText,  m_cardY + 32.0f);
-        centerText(m_scoreText,      m_cardY + 310.0f);
-        centerText(m_stepsText,      m_cardY + 338.0f);
-        centerText(m_optimalText,    m_cardY + 366.0f);
+        centerText(m_levelNameText,    m_cardY + 36.0f);
+        centerText(m_titleShadowText,  m_cardY + 82.0f);
+        centerText(m_titleText,        m_cardY + 79.0f);
+        centerText(m_subtitleText,     m_cardY + 150.0f);
+        centerText(m_scoreText,        m_cardY + 372.0f);
+        centerText(m_stepsText,        m_cardY + 410.0f);
+        centerText(m_optimalText,      m_cardY + 448.0f);
     }
 }
 
@@ -369,6 +526,8 @@ void ResultScreen::updateLayout(float windowWidth, float windowHeight) {
     m_solidBackground.setPosition(0.0f, 0.0f);
     m_tintRect.setSize(m_windowSize);
     m_tintRect.setPosition(0.0f, 0.0f);
+    m_failTintRect.setSize(m_windowSize);
+    m_failTintRect.setPosition(0.0f, 0.0f);
 
     if (m_hasBgTexture && m_bgSprite) {
         sf::Vector2u texSize = m_bgTexture.getSize();
@@ -378,57 +537,74 @@ void ResultScreen::updateLayout(float windowWidth, float windowHeight) {
                 windowHeight / static_cast<float>(texSize.y));
         }
     }
+    if (m_hasFailBgTexture && m_failBgSprite) {
+        sf::Vector2u texSize = m_failBgTexture.getSize();
+        if (texSize.x > 0 && texSize.y > 0) {
+            m_failBgSprite->setScale(
+                windowWidth  / static_cast<float>(texSize.x),
+                windowHeight / static_cast<float>(texSize.y));
+        }
+    }
 
     // --- Card ---
-    m_cardW = numMin(620.0f, windowWidth  * 0.95f);
-    m_cardH = numMin(520.0f, windowHeight * 0.95f);
+    m_cardW = numMin(760.0f, windowWidth  * 0.92f);
+    m_cardH = numMin(620.0f, windowHeight * 0.90f);
     m_cardX = numMax(0.0f, (windowWidth  - m_cardW) * 0.5f);
     m_cardY = numMax(0.0f, (windowHeight - m_cardH) * 0.5f);
 
-    const float cardRadius = 24.0f;
+    const float cardRadius = 26.0f;
 
-    drawGlassPanel(
-        m_cardGlowVA, m_cardBodyVA, m_cardOutlineVA,
-        m_cardX, m_cardY, m_cardW, m_cardH, cardRadius,
-        sf::Color(28, 32, 58, 160), sf::Color(28, 32, 58, 160),
-        sf::Color(255, 220, 100, 180), sf::Color(245, 166, 35, 160),
-        sf::Color(245, 166, 35, 30));
+    if (m_isWin) {
+        drawGlassPanel(
+            m_cardGlowVA, m_cardBodyVA, m_cardOutlineVA,
+            m_cardX, m_cardY, m_cardW, m_cardH, cardRadius,
+            sf::Color(28, 32, 58, 175), sf::Color(28, 32, 58, 175),
+            sf::Color(255, 220, 100, 195), sf::Color(245, 166, 35, 175),
+            sf::Color(245, 166, 35, 35));
+        m_divider.setFillColor(sf::Color(255, 235, 248, 55));
+    } else {
+        drawGlassPanel(
+            m_cardGlowVA, m_cardBodyVA, m_cardOutlineVA,
+            m_cardX, m_cardY, m_cardW, m_cardH, cardRadius,
+            sf::Color(30, 24, 48, 185), sf::Color(30, 24, 48, 185),
+            sf::Color(245, 105, 115, 200), sf::Color(224, 75, 75, 180),
+            sf::Color(224, 75, 75, 45));
+        m_divider.setFillColor(sf::Color(224, 75, 75, 130));
+    }
 
     // --- Divider ---
-    m_divider.setSize(sf::Vector2f(m_cardW * 0.80f, 1.5f));
+    m_divider.setSize(sf::Vector2f(m_cardW * 0.80f, 2.0f));
     m_divider.setOrigin(m_divider.getSize().x * 0.5f, 0.0f);
-    m_divider.setPosition(m_cardX + m_cardW * 0.5f, m_cardY + 290.0f);
+    m_divider.setPosition(m_cardX + m_cardW * 0.5f, m_cardY + 345.0f);
 
-    // --- Buttons ---
-    // 3 × 170px wide, 54px tall, 16px gap between; row centred horizontally
-    m_btnW = 170.0f;
-    m_btnH = 54.0f;
-    const float btnGap   = 16.0f;
-    const float rowW     = m_btnW * 3.0f + btnGap * 2.0f; // 538
-    const float startX   = (windowWidth - rowW) * 0.5f;
-    m_btnY = m_cardY + m_cardH - 90.0f;
+    // --- Buttons (1 or 2 centred horizontally) ---
+    m_btnW = 240.0f;
+    m_btnH = 62.0f;
+    const float btnGap = 28.0f;
+    int cnt = (m_activeBtnCount > 0 && m_activeBtnCount <= 3) ? m_activeBtnCount : 1;
+    const float rowW   = m_btnW * static_cast<float>(cnt) + btnGap * static_cast<float>(cnt - 1);
+    const float startX = (windowWidth - rowW) * 0.5f;
+    m_btnY = m_cardY + m_cardH - 102.0f;
 
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < cnt; ++i) {
         m_btnX[i] = startX + static_cast<float>(i) * (m_btnW + btnGap);
         updateButtonVisuals(i);
     }
 
     // --- Stars ---
-    // Three stars centred horizontally within the card, below the divider header
-    const float starDiameter = 72.0f; // 2*R=72
-    const float starGap      = 24.0f;
-    const float starY        = m_cardY + 220.0f;
+    const float starDiameter = 88.0f;
+    const float starGap      = 28.0f;
+    const float starY        = m_cardY + 260.0f;
     float cardCenterX        = m_cardX + m_cardW * 0.5f;
 
     for (int i = 0; i < 3; ++i) {
         float starCX = cardCenterX + static_cast<float>(i - 1) * (starDiameter + starGap);
 
         m_stars[i].setPosition(starCX, starY);
-        m_starGlows[i].setRadius(52.0f);
-        m_starGlows[i].setOrigin(52.0f, 52.0f);
+        m_starGlows[i].setRadius(62.0f);
+        m_starGlows[i].setOrigin(62.0f, 62.0f);
         m_starGlows[i].setPosition(starCX, starY);
 
-        // Initial colour / style (may be overridden each update)
         if (i < m_starsEarned) {
             m_stars[i].setFillColor(sf::Color(255, 215, 0));
             m_stars[i].setOutlineColor(sf::Color(245, 166, 35));
@@ -451,16 +627,15 @@ void ResultScreen::updateLayout(float windowWidth, float windowHeight) {
             txt->setPosition(cardCenterX, topY);
         };
 
-        centerTextX(m_levelNameText,    m_cardY + 32.0f);
-        centerTextX(m_titleShadowText,  m_cardY + 72.0f);
-        centerTextX(m_titleText,        m_cardY + 69.0f);
-        centerTextX(m_subtitleText,     m_cardY + 128.0f);
-        centerTextX(m_scoreText,        m_cardY + 310.0f);
-        centerTextX(m_stepsText,        m_cardY + 338.0f);
-        centerTextX(m_optimalText,      m_cardY + 366.0f);
+        centerTextX(m_levelNameText,    m_cardY + 36.0f);
+        centerTextX(m_titleShadowText,  m_cardY + 82.0f);
+        centerTextX(m_titleText,        m_cardY + 79.0f);
+        centerTextX(m_subtitleText,     m_cardY + 150.0f);
+        centerTextX(m_scoreText,        m_cardY + 372.0f);
+        centerTextX(m_stepsText,        m_cardY + 410.0f);
+        centerTextX(m_optimalText,      m_cardY + 448.0f);
 
-        // Button texts — centred in each button
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < cnt; ++i) {
             if (!m_btnText[i]) continue;
             sf::FloatRect lb = m_btnText[i]->getLocalBounds();
             m_btnText[i]->setOrigin(lb.left + lb.width * 0.5f, lb.top + lb.height * 0.5f);
@@ -473,13 +648,19 @@ void ResultScreen::updateLayout(float windowWidth, float windowHeight) {
 // updateButtonVisuals
 // ---------------------------------------------------------------------------
 void ResultScreen::updateButtonVisuals(int i) {
-    if (i < 0 || i > 2) return;
+    if (i < 0 || i >= m_activeBtnCount) return;
 
-    // All three buttons share a gold/amber palette to match the result screen theme
     sf::Color normalL(130, 90, 20);
     sf::Color normalR(190, 140, 40);
     sf::Color hoverL (170, 120, 30);
     sf::Color hoverR (230, 180, 60);
+
+    if (!m_isWin) {
+        normalL = sf::Color(140, 66, 157);
+        normalR = sf::Color(211, 100, 197);
+        hoverL  = sf::Color(170, 85, 192);
+        hoverR  = sf::Color(235, 125, 222);
+    }
 
     drawPillButton(
         m_btnGlowVA[i], m_btnBodyVA[i], m_btnOutlineVA[i],
@@ -520,7 +701,7 @@ void ResultScreen::update(float dt) {
 
     // Advance button hover progress
     const float speed = 10.0f;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < m_activeBtnCount; ++i) {
         float target = m_isHovered[i] ? 1.0f : 0.0f;
         float prev   = m_hoverProgress[i];
         m_hoverProgress[i] += (target - m_hoverProgress[i]) * numMin(dt * speed, 1.0f);
@@ -541,14 +722,14 @@ void ResultScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& w
 
     if (event.type == sf::Event::MouseMoved) {
         sf::Vector2f mp = window.mapPixelToCoords(sf::Vector2i(event.mouseMove.x, event.mouseMove.y));
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < m_activeBtnCount; ++i) {
             m_isHovered[i] = UIProcedural::isPointInPill(mp.x, mp.y, m_btnX[i], m_btnY, m_btnW, m_btnH, btnRadius);
         }
     }
     else if (event.type == sf::Event::MouseButtonPressed) {
         if (event.mouseButton.button == sf::Mouse::Left) {
             sf::Vector2f mp = window.mapPixelToCoords(sf::Vector2i(event.mouseButton.x, event.mouseButton.y));
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < m_activeBtnCount; ++i) {
                 m_isHovered[i] = UIProcedural::isPointInPill(mp.x, mp.y, m_btnX[i], m_btnY, m_btnW, m_btnH, btnRadius);
                 if (m_isHovered[i]) {
                     m_isPressed[i] = true;
@@ -560,19 +741,10 @@ void ResultScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& w
     else if (event.type == sf::Event::MouseButtonReleased) {
         if (event.mouseButton.button == sf::Mouse::Left) {
             sf::Vector2f mp = window.mapPixelToCoords(sf::Vector2i(event.mouseButton.x, event.mouseButton.y));
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < m_activeBtnCount; ++i) {
                 m_isHovered[i] = UIProcedural::isPointInPill(mp.x, mp.y, m_btnX[i], m_btnY, m_btnW, m_btnH, btnRadius);
                 if (m_isPressed[i] && m_isHovered[i]) {
-                    if (i == 0) {
-                        cout << "[ResultScreen] Retry requested" << endl;
-                        m_nextScreen = ScreenID::GAMEPLAY; // GAMEPLAY screen not yet built
-                    } else if (i == 1) {
-                        cout << "[ResultScreen] Next Level requested" << endl;
-                        m_nextScreen = ScreenID::CAMPAIGN_MAP;
-                    } else {
-                        cout << "[ResultScreen] Main Menu requested" << endl;
-                        m_nextScreen = ScreenID::STARTUP;
-                    }
+                    activateButtonAction(m_btnActions[i]);
                 }
                 m_isPressed[i] = false;
                 updateButtonVisuals(i);
@@ -582,17 +754,23 @@ void ResultScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& w
     else if (event.type == sf::Event::KeyPressed) {
         switch (event.key.code) {
             case sf::Keyboard::R:
-                cout << "[ResultScreen] Retry requested (keyboard)" << endl;
-                m_nextScreen = ScreenID::GAMEPLAY; // GAMEPLAY screen not yet built
+                if (!m_isWin && !m_isEndless) {
+                    activateButtonAction(BTN_RETRY);
+                }
                 break;
             case sf::Keyboard::N:
-                cout << "[ResultScreen] Next Level requested (keyboard)" << endl;
-                m_nextScreen = ScreenID::CAMPAIGN_MAP;
+                if (m_isWin && !m_isEndless && m_nextLevelId != -1) {
+                    activateButtonAction(BTN_NEXT_LEVEL);
+                }
                 break;
-            case sf::Keyboard::M:
+            case sf::Keyboard::Return:
+                if (m_activeBtnCount > 0) {
+                    activateButtonAction(m_btnActions[0]);
+                }
+                break;
             case sf::Keyboard::Escape:
-                cout << "[ResultScreen] Main Menu requested (keyboard)" << endl;
-                m_nextScreen = ScreenID::STARTUP;
+            case sf::Keyboard::M:
+                activateButtonAction(BTN_BACK_TO_MAP);
                 break;
             default:
                 break;
@@ -611,9 +789,12 @@ void ResultScreen::draw(sf::RenderWindow& window) {
         updateLayout(static_cast<float>(curSize.x), static_cast<float>(curSize.y));
     }
 
-    // Background
+    // Background (win uses result_screen.jpg, fail uses intruder.jpg)
     window.draw(m_solidBackground);
-    if (m_hasBgTexture && m_bgSprite) {
+    if (!m_isWin && m_hasFailBgTexture && m_failBgSprite) {
+        window.draw(*m_failBgSprite);
+        window.draw(m_failTintRect);
+    } else if (m_hasBgTexture && m_bgSprite) {
         window.draw(*m_bgSprite);
         window.draw(m_tintRect);
     }
@@ -651,8 +832,8 @@ void ResultScreen::draw(sf::RenderWindow& window) {
         if (m_optimalText) window.draw(*m_optimalText);
     }
 
-    // Buttons
-    for (int i = 0; i < 3; ++i) {
+    // Active Buttons (1 or 2)
+    for (int i = 0; i < m_activeBtnCount; ++i) {
         if (m_hoverProgress[i] > 0.01f && m_btnGlowVA[i].getVertexCount() > 0) {
             window.draw(m_btnGlowVA[i]);
         }
@@ -701,7 +882,8 @@ void ResultScreen::onEnter() {
         }
     }
 
-    for (int i = 0; i < 3; ++i) {
+    configureButtons();
+    for (int i = 0; i < m_activeBtnCount; ++i) {
         updateButtonVisuals(i);
     }
 

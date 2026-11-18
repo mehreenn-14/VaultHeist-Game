@@ -4,22 +4,26 @@
 
 #include "Screen.h"
 #include "StartupScreen.h"
+#include "avl.h"
+#include "SaveManager.h"
+#include "LayoutEngine.h"
+#include "AnimationController.h"
+#include "Renderer.h"
 #include <SFML/Graphics.hpp>
 #include <SFML/Window.hpp>
 #include <SFML/System.hpp>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <fstream>
+#include <string>
 
-enum class Mode {
-    BinaryTree,
-    BST,
-    AVL,
-    MaxHeap
-};
+namespace Mode {
+    static const int BinaryTree = 0;
+    static const int BST = 1;
+    static const int AVL = 2;
+    static const int MaxHeap = 3;
+}
 
 class SandboxScreen : public Screen {
 public:
@@ -80,6 +84,11 @@ private:
     sf::VertexArray m_actionBtnOutlineVA[5];
     sf::VertexArray m_actionBtnGlowVA[5];
 
+    // Manual Rotation button vertex arrays [0=Rotate Left, 1=Rotate Right]
+    sf::VertexArray m_rotBtnBodyVA[2];
+    sf::VertexArray m_rotBtnOutlineVA[2];
+    sf::VertexArray m_rotBtnGlowVA[2];
+
     // Back button vertex arrays
     sf::VertexArray m_backBtnBodyVA;
     sf::VertexArray m_backBtnOutlineVA;
@@ -97,6 +106,12 @@ private:
     float m_actionBtnW;
     float m_actionBtnH;
 
+    // Rotation button geometry [0=Rotate Left, 1=Rotate Right]
+    float m_rotBtnX[2];
+    float m_rotBtnY;
+    float m_rotBtnW;
+    float m_rotBtnH;
+
     // Back button geometry
     float m_backBtnX, m_backBtnY, m_backBtnW, m_backBtnH;
 
@@ -108,16 +123,40 @@ private:
     sf::RectangleShape m_gridLines[6];
 
     // Hover / press state
-    // Indices: 0-3=mode buttons, 4=Insert, 5=Delete, 6=Search, 7=RandomGen, 8=Clear, 9=Back
-    float m_hoverProgress[10];
-    bool  m_isHovered[10];
-    bool  m_isPressed[10];
+    // Indices: 0-3=mode buttons, 4=Insert, 5=Delete, 6=Search, 7=RandomGen, 8=Clear, 9=Back, 10=RotL, 11=RotR
+    float m_hoverProgress[12];
+    bool  m_isHovered[12];
+    bool  m_isPressed[12];
 
     // State
-    Mode m_activeMode;
+    int  m_activeMode;
     bool m_inputFocused;
     bool m_returnToMenu;
     char m_inputBuffer[32];
+
+    // AVL Sandbox Model & Visualisation (Act 3)
+    AVLTree*            m_avlTree;
+    SaveManager         m_saveManager;
+    char                m_undoSnapshot[2048];
+    bool                m_hasUndoSnapshot;
+    LayoutEngine        m_layout;
+    AnimationController m_animator;
+    Renderer            m_renderer;
+    sf::View            m_treeView;
+    float               m_zoomFactor;
+    bool                m_isPanning;
+    sf::Vector2i        m_panStartMouse;
+    sf::Vector2f        m_panStartCenter;
+    int                 m_selectedNodeId;
+    int                 m_hoveredNodeId;
+    sf::Vector2f        m_lastMousePos;
+    bool                m_duplicateRejected;
+    std::string         m_statusBanner;
+
+    void refreshAvlLayout(bool animate);
+    void fitAvlView();
+    bool isRotateEnabled(bool leftDir) const;
+    void triggerManualRotation(bool leftDir);
 
     // Labels
     sf::Text* m_titleText;
@@ -130,6 +169,7 @@ private:
     // Button texts
     sf::Text* m_modeBtnText[4];
     sf::Text* m_actionBtnText[5];
+    sf::Text* m_rotBtnText[2];
     sf::Text* m_backBtnText;
     sf::Text* m_inputText;
 };

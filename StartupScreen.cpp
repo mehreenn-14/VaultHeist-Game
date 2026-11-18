@@ -176,9 +176,9 @@ namespace UIProcedural {
 }
 
 StartupScreen::StartupScreen()
-    : m_windowSize(1280.0f, 720.0f), m_bgSprite(nullptr), m_hasBgTexture(false),
-    m_cardX(0.0f), m_cardY(0.0f), m_cardWidth(520.0f), m_cardHeight(600.0f), m_cardRadius(26.0f),
-    m_btnX(0.0f), m_btnY(0.0f), m_btnWidth(300.0f), m_btnHeight(62.0f), m_btnRadius(31.0f),
+    : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT)), m_bgSprite(nullptr), m_hasBgTexture(false),
+    m_cardX(0.0f), m_cardY(0.0f), m_cardWidth(650.0f), m_cardHeight(740.0f), m_cardRadius(28.0f),
+    m_btnX(0.0f), m_btnY(0.0f), m_btnWidth(360.0f), m_btnHeight(74.0f), m_btnRadius(37.0f),
     m_fontLoaded(false), m_badgeText(nullptr), m_titleShadowText(nullptr), m_titleText(nullptr),
     m_subtitleText(nullptr), m_descText1(nullptr), m_descText2(nullptr), m_startButtonText(nullptr),
     m_footerText(nullptr), m_isHovered(false), m_isPressed(false), m_transitionTriggered(false),
@@ -233,30 +233,34 @@ bool StartupScreen::loadFont(const std::string& fontPath) {
         return t;
     };
 
-    m_badgeText       = createText("SYSTEM ACCESS * NODE ONLINE", 12, sf::Color(170, 185, 220, 200), true);
-    m_titleShadowText = createText("VAULT HEIST", 76, sf::Color(140, 66, 157, 130), true);
-    m_titleText       = createText("VAULT HEIST", 76, sf::Color(250, 156, 223), true);
-
-    // Explanation / simple text uses the shared second font, slightly larger.
-    const sf::Font* bodyFont = GameFonts::explanationFont();
+    const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
     const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
 
-    m_subtitleText    = new sf::Text("CYBER INFILTRATION SYSTEM", body, 15);
+    m_badgeText       = new sf::Text("SYSTEM ACCESS * NODE ONLINE", body, GameFonts::scaleFont(12));
+    m_badgeText->setFillColor(sf::Color(170, 185, 220, 200));
+    m_badgeText->setStyle(sf::Text::Bold);
+    m_titleShadowText = createText("VAULT HEIST", GameFonts::scaleFont(76), sf::Color(140, 66, 157, 130), true);
+    m_titleText       = createText("VAULT HEIST", GameFonts::scaleFont(76), sf::Color(250, 156, 223), true);
+
+    m_subtitleText    = new sf::Text("CYBER INFILTRATION SYSTEM", body, GameFonts::scaleFont(15));
     m_subtitleText->setFillColor(sf::Color(160, 180, 225, 200));
-    m_descText1       = new sf::Text("Infiltrate encrypted data vaults, bypass laser security,", body, 17);
+    m_descText1       = new sf::Text("Infiltrate encrypted data vaults, bypass laser security,", body, GameFonts::scaleFont(17));
     m_descText1->setFillColor(sf::Color(185, 195, 225, 200));
-    m_descText2       = new sf::Text("and recover classified cores before lockdown.", body, 17);
+    m_descText2       = new sf::Text("and recover classified cores before lockdown.", body, GameFonts::scaleFont(17));
     m_descText2->setFillColor(sf::Color(185, 195, 225, 200));
 
-    m_startButtonText = createText("START GAME", 22, sf::Color::White, true);
-    m_footerText      = createText("PRESS START TO ENTER THE MAIN MENU", 11, sf::Color(120, 135, 170, 180));
+    m_startButtonText = new sf::Text("START GAME", body, GameFonts::scaleFont(22));
+    m_startButtonText->setFillColor(sf::Color::White);
+    m_startButtonText->setStyle(sf::Text::Bold);
+    m_footerText      = new sf::Text("PRESS START TO ENTER THE MAIN MENU", body, GameFonts::scaleFont(11));
+    m_footerText->setFillColor(sf::Color(120, 135, 170, 180));
 
     updateLayout(m_windowSize.x, m_windowSize.y);
     return true;
 }
 
 bool StartupScreen::loadBackground(const std::string& texturePath) {
-    std::string candidates[2] = { texturePath, "assets/" + texturePath };
+    std::string candidates[2] = { texturePath, "assets/Backgrounds/" + texturePath };
     for (int i = 0; i < 2; ++i) {
         if (fileExists(candidates[i]) && m_bgTexture.loadFromFile(candidates[i])) {
             m_bgTexture.setSmooth(true);
@@ -294,10 +298,10 @@ void StartupScreen::updateLayout(float windowWidth, float windowHeight) {
     }
 
     // --- Task 1: card moved to LEFT side ---
-    m_cardWidth  = numMin(520.0f, windowWidth * 0.9f);
-    m_cardHeight = numMin(600.0f, windowHeight * 0.9f);
-    m_cardRadius = 26.0f;
-    m_cardX      = numMin(70.0f, windowWidth * 0.05f);
+    m_cardWidth  = numMin(650.0f, windowWidth * 0.9f);
+    m_cardHeight = numMin(740.0f, windowHeight * 0.9f);
+    m_cardRadius = 28.0f;
+    m_cardX      = numMin(86.0f, windowWidth * 0.055f);
     m_cardY      = (windowHeight - m_cardHeight) * 0.5f;
 
     // --- Horizontal gradient tint overlay ---
@@ -330,7 +334,7 @@ void StartupScreen::updateLayout(float windowWidth, float windowHeight) {
 
     m_divider.setSize(sf::Vector2f(m_cardWidth * 0.72f, 1.5f));
     m_divider.setOrigin(m_divider.getSize().x * 0.5f, 0.0f);
-    m_divider.setPosition(m_cardX + m_cardWidth * 0.5f, m_cardY + 220.0f);
+    m_divider.setPosition(m_cardX + m_cardWidth * 0.5f, m_cardY + 275.0f);
 
     float glowExpand = 5.0f;
     UIProcedural::buildRoundedRectangleOutline(m_cardGlowVA, m_cardX - glowExpand, m_cardY - glowExpand, m_cardWidth + glowExpand * 2.0f, m_cardHeight + glowExpand * 2.0f, m_cardRadius + glowExpand, 5.0f, sf::Color(250, 156, 223, 35), sf::Color(140, 66, 157, 30), 12);
@@ -338,11 +342,11 @@ void StartupScreen::updateLayout(float windowWidth, float windowHeight) {
     UIProcedural::buildRoundedRectangle(m_cardSheenVA, m_cardX + 2.0f, m_cardY + 2.0f, m_cardWidth - 4.0f, m_cardHeight * 0.35f, m_cardRadius - 2.0f, sf::Color(255, 255, 255, 20), sf::Color(255, 255, 255, 8), 12);
     UIProcedural::buildRoundedRectangleOutline(m_cardOutlineVA, m_cardX, m_cardY, m_cardWidth, m_cardHeight, m_cardRadius, 2.0f, sf::Color(255, 230, 245, 180), sf::Color(250, 156, 223, 170), 12);
 
-    m_btnWidth  = numMin(300.0f, m_cardWidth * 0.75f);
-    m_btnHeight = 62.0f;
+    m_btnWidth  = numMin(360.0f, m_cardWidth * 0.75f);
+    m_btnHeight = 74.0f;
     m_btnRadius = m_btnHeight * 0.5f;
     m_btnX      = m_cardX + (m_cardWidth - m_btnWidth) * 0.5f;
-    m_btnY      = m_cardY + m_cardHeight - 165.0f;
+    m_btnY      = m_cardY + m_cardHeight - 196.0f;
 
     updateButtonVisuals();
 
@@ -355,12 +359,12 @@ void StartupScreen::updateLayout(float windowWidth, float windowHeight) {
         };
 
         float cardCenterX = m_cardX + m_cardWidth * 0.5f;
-        centerTextX(m_badgeText,       cardCenterX, m_cardY +  50.0f);
-        centerTextX(m_titleShadowText, cardCenterX, m_cardY + 107.0f);
-        centerTextX(m_titleText,       cardCenterX, m_cardY + 104.0f);
-        centerTextX(m_subtitleText,    cardCenterX, m_cardY + 182.0f);
-        centerTextX(m_descText1,       cardCenterX, m_cardY + 250.0f);
-        centerTextX(m_descText2,       cardCenterX, m_cardY + 276.0f);
+        centerTextX(m_badgeText,       cardCenterX, m_cardY +  62.0f);
+        centerTextX(m_titleShadowText, cardCenterX, m_cardY + 132.0f);
+        centerTextX(m_titleText,       cardCenterX, m_cardY + 128.0f);
+        centerTextX(m_subtitleText,    cardCenterX, m_cardY + 228.0f);
+        centerTextX(m_descText1,       cardCenterX, m_cardY + 312.0f);
+        centerTextX(m_descText2,       cardCenterX, m_cardY + 348.0f);
 
         if (m_startButtonText) {
             sf::FloatRect btnBounds = m_startButtonText->getLocalBounds();
@@ -374,7 +378,7 @@ void StartupScreen::updateLayout(float windowWidth, float windowHeight) {
             );
         }
 
-        centerTextX(m_footerText, cardCenterX, m_cardY + m_cardHeight - 48.0f);
+        centerTextX(m_footerText, cardCenterX, m_cardY + m_cardHeight - 58.0f);
     }
 }
 

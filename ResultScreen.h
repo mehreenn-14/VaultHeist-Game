@@ -5,14 +5,14 @@
 #include <SFML/Graphics.hpp>
 #include <SFML/Window.hpp>
 #include <SFML/System.hpp>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <cmath>
 #include <iostream>
 #include <fstream>
+#include <string>
 
 // Add to Screen.h ScreenID namespace: static const int SANDBOX = 4; static const int PAUSE = 5;
+
+class GameplayScreen;
 
 class ResultScreen : public Screen {
 public:
@@ -33,24 +33,43 @@ public:
     void resetNextScreen() override;
     void onEnter() override;
 
-    // Set result data before transitioning to this screen
-    void setResult(int score, int steps, int optimal, int stars, const char* levelName);
+    void setGameplayScreen(GameplayScreen* gpScreen);
+
+    // Set result data before transitioning to this screen (supports both win & fail states)
+    void setResult(int score, int steps, int optimal, int stars, const char* levelName,
+                   int penalties = 0, bool isWin = true, int currentLevelId = 10,
+                   int nextLevelId = -1, bool isEndless = false,
+                   GameplayScreen* sourceGameplay = nullptr);
 
 private:
+    enum ButtonAction {
+        BTN_NONE = 0,
+        BTN_NEXT_LEVEL = 1,
+        BTN_RETRY = 2,
+        BTN_BACK_TO_MAP = 3
+    };
+
     void updateLayout(float windowWidth, float windowHeight);
     void updateButtonVisuals(int btnIndex);
     void destroyTexts();
     void updateStatsTexts();
+    void configureButtons();
+    void activateButtonAction(int action);
+    bool loadFailBackground(const std::string& texturePath);
 
 private:
     sf::Vector2f       m_windowSize;
 
-    // Background
+    // Background (win + fail/intruder)
     sf::RectangleShape m_solidBackground;
     sf::RectangleShape m_tintRect;
+    sf::RectangleShape m_failTintRect;
     sf::Texture        m_bgTexture;
     sf::Sprite*        m_bgSprite;
     bool               m_hasBgTexture;
+    sf::Texture        m_failBgTexture;
+    sf::Sprite*        m_failBgSprite;
+    bool               m_hasFailBgTexture;
 
     // Font
     sf::Font           m_font;
@@ -69,7 +88,9 @@ private:
     sf::VertexArray    m_btnOutlineVA[3];
     sf::VertexArray    m_btnGlowVA[3];
 
-    // Button geometry
+    // Button geometry (active count is 1 or 2)
+    int                m_activeBtnCount;
+    int                m_btnActions[3];
     float              m_btnX[3];
     float              m_btnY;
     float              m_btnW;
@@ -90,8 +111,15 @@ private:
     int                m_score;
     int                m_steps;
     int                m_optimal;
+    int                m_penalties;
     int                m_starsEarned;
-    char               m_levelName[64];
+    std::string        m_levelName;
+    bool               m_isWin;
+    int                m_currentLevelId;
+    int                m_nextLevelId;
+    bool               m_isEndless;
+    GameplayScreen*    m_gameplayScreen;
+    GameplayScreen*    m_sourceGameplayScreen;
 
     // Navigation
     int                m_nextScreen;
