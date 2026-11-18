@@ -1,0 +1,80 @@
+#pragma once
+#include <cmath>
+#include <string>
+#include "EventLog.h"
+#include "LayoutEngine.h"
+using namespace std;
+
+class AnimationController
+{
+	int cachedIds[MAX_LAYOUT_NODES];
+	float startX[MAX_LAYOUT_NODES];
+	float startY[MAX_LAYOUT_NODES];
+	float midX[MAX_LAYOUT_NODES];
+	float midY[MAX_LAYOUT_NODES];
+	float currentX[MAX_LAYOUT_NODES];
+	float currentY[MAX_LAYOUT_NODES];
+	float targetX[MAX_LAYOUT_NODES];
+	float targetY[MAX_LAYOUT_NODES];
+	int cachedCount;
+	bool hasDoubleRotationStage;
+
+	int currentEventIndex;
+	int totalEvents;
+	float eventTimer;
+	float eventStepDuration;
+	float playbackSpeed;
+	float tweenProgress;
+	bool paused;
+	bool active;
+
+	int activeVisitNodeId;
+	int activeCompareNodeId;
+	int activeCompareResult;
+	int activeRotatePivotId;
+	int activeRotateType;
+	int activeAlertNodeId;
+	// removed: subtree highlight not implemented
+
+public:
+	AnimationController();
+
+	void capturePreOperationPositions(const LayoutEngine& layout);
+	void startOperationAnimation(const LayoutEngine& newLayout, const EventLog& log);
+	void snapToTarget(const LayoutEngine& layout);
+	void replay(const LayoutEngine& layout, const EventLog& log);
+
+	void update(float dt, const EventLog& log);
+
+	void togglePause();
+	void setPaused(bool isPaused);
+	bool isPaused() const;
+	bool isAnimating() const;
+
+	void stepForward(const EventLog& log);
+	void stepBackward(const EventLog& log);
+	void setScrubberProgress(float progress01, const EventLog& log);
+	float getScrubberProgress() const;
+
+	void setPlaybackSpeed(float speed);
+	float getPlaybackSpeed() const;
+
+	int getCurrentEventIndex() const;
+	int getTotalEvents() const;
+
+	bool getAnimatedPosition(int nodeId, float& outX, float& outY) const;
+	int getActiveVisitNodeId() const;
+	int getActiveCompareNodeId() const;
+	int getActiveCompareResult() const;
+	int getActiveRotatePivotId() const;
+	int getActiveRotateType() const;
+	int getActiveAlertNodeId() const;
+
+	string formatEventDescription(const AVLTreeEvent* ev, const LayoutEngine& layout) const;
+
+private:
+	float computeEventProgress() const;
+	void applyEventStateUpTo(int index, const EventLog& log);
+	void updateInterpolatedPositions();
+	float easeInOutCubic(float t) const;
+};
