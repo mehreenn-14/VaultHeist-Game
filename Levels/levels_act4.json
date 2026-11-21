@@ -1,0 +1,71 @@
+{
+  "levels": [
+    {
+      "id": 20,
+      "code": "4.1",
+      "mode": 7,
+      "seed": 4101,
+      "name": "4.1 - Activate the Vault",
+      "objective": "Build a valid Max Heap! Click a parent and its LARGER child (in Tree or Array View) to swap until every parent >= its children.",
+      "hint": "Work bottom-up from index (n/2 - 1) to 0. Swap each red violating parent with its larger child (or press Build Max Heap).",
+      "stages": [
+        [ 18, 42, 27, 65, 31, 54, 12 ],
+        [ 10, 20, 30, 40, 50, 60, 70 ]
+      ],
+      "queries": []
+    },
+    {
+      "id": 21,
+      "code": "4.2",
+      "mode": 8,
+      "seed": 4202,
+      "name": "4.2 - Repair the Security Locks",
+      "objective": "Repair the deliberately disturbed Max Heap using sift-up and sift-down swaps (or select the faulty node and click Heapify).",
+      "hint": "Stage 1 has an oversized leaf that must sift UP to the root. Stage 2 has a weak root that must sift DOWN with its larger child.",
+      "stages": [
+        [ 80, 65, 70, 40, 55, 30, 95 ],
+        [ 15, 75, 68, 52, 48, 40, 35 ]
+      ],
+      "queries": []
+    },
+    {
+      "id": 22,
+      "code": "4.3",
+      "mode": 9,
+      "seed": 4303,
+      "name": "4.3 - Extract the Greatest Treasure",
+      "objective": "Extract the 4 highest-value treasures! Click Extract Max to move the root to the sorted region, then restore the active Max Heap.",
+      "hint": "Click Extract Max when the active heap is valid, then sift the new root down until every red violation disappears.",
+      "stages": [
+        [ 90, 75, 75, 50, 60, 40, 70 ]
+      ],
+      "queries": [ 4 ]
+    },
+    {
+      "id": 23,
+      "code": "4.4",
+      "mode": 10,
+      "seed": 4404,
+      "name": "4.4 - Race Against the Guards",
+      "objective": "Beat the alarm! Build the Max Heap and complete 5 Extract Max + Heapify iterations before the alarm meter fills.",
+      "hint": "Eliminate all red violations first, then alternate Extract Max and sift-down repairs without making invalid swaps.",
+      "stages": [
+        [ 45, 70, 45, 90, 70, 30, 90, 60 ]
+      ],
+      "queries": [ 5 ]
+    },
+    {
+      "id": 24,
+      "code": "4.5",
+      "mode": 11,
+      "seed": 4505,
+      "name": "4.5 - Final Vault Boss",
+      "objective": "Complete the full Heap Sort workflow! Build the Max Heap and extract every treasure until the entire array is sorted ascending.",
+      "hint": "Step 1: Make every parent >= its children. Step 2: Repeatedly Extract Max and repair the root until all 9 treasures are sorted!",
+      "stages": [
+        [ 24, 62, 15, 88, 41, 73, 55, 19, 88 ]
+      ],
+      "queries": []
+    }
+  ]
+}
