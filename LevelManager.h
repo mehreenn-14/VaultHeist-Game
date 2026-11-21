@@ -6,6 +6,7 @@
 #include <cmath>
 #include <string>
 #include "avl.h"
+#include "heap.h"
 #include "SaveManager.h"
 #include "ScoreSystem.h"
 using namespace std;
@@ -16,6 +17,11 @@ const int LEVEL_MODE_DOUBLE_ROT = 3;
 const int LEVEL_MODE_PREDICT = 4;
 const int LEVEL_MODE_BOSS_OS = 5;
 const int LEVEL_MODE_ENDLESS = 6;
+const int LEVEL_MODE_HEAP_BUILD = 7;
+const int LEVEL_MODE_HEAP_REPAIR = 8;
+const int LEVEL_MODE_HEAP_EXTRACT = 9;
+const int LEVEL_MODE_HEAP_RACE = 10;
+const int LEVEL_MODE_HEAP_BOSS = 11;
 
 const int ACT_1 = 1;
 const int ACT_2 = 2;
@@ -27,27 +33,30 @@ struct CampaignNode
 	int act;
 	int levelId;        // matches LevelDefinition::levelId, or -1 if not implemented
 	const char* label;  // display label e.g. "3.1 - Read the Badges"
-	bool implemented;   // false for Act 1, 2, 4 nodes
+	bool implemented;   // false for Act 1, 2 nodes
 };
 
-// FROZEN. Do not reorder, do not edit after creation.
 static const CampaignNode CAMPAIGN[] = {
-	{ ACT_1, -1, "Act 1 - The Vault Door",      false },
-	{ ACT_2, -1, "Act 2 - The Plain BST Wing",  false },
-	{ ACT_3, 10, "3.1 - Read the Badges",       true  },
-	{ ACT_3, 11, "3.2 - Single Rotations",      true  },
-	{ ACT_3, 12, "3.3 - Double Rotations",      true  },
-	{ ACT_3, 13, "3.4 - Auto + Prediction",     true  },
-	{ ACT_3, 14, "3.4B - Architect's Gauntlet", true  },
-	{ ACT_3, 15, "3.5 - Boss: Order-Statistic", true  },
-	{ ACT_3, 99, "Endless Survival",            true  },
-	{ ACT_4, -1, "Act 4 - The Living Vault",    false },
+	{ ACT_1, -1, "Act 1 - The Vault Door",           false },
+	{ ACT_2, -1, "Act 2 - The Plain BST Wing",       false },
+	{ ACT_3, 10, "3.1 - Read the Badges",            true  },
+	{ ACT_3, 11, "3.2 - Single Rotations",           true  },
+	{ ACT_3, 12, "3.3 - Double Rotations",           true  },
+	{ ACT_3, 13, "3.4 - Auto + Prediction",          true  },
+	{ ACT_3, 14, "3.4B - Architect's Gauntlet",      true  },
+	{ ACT_3, 15, "3.5 - Boss: Order-Statistic",      true  },
+	{ ACT_3, 99, "Endless Survival",                 true  },
+	{ ACT_4, 20, "4.1 - Activate the Vault",         true  },
+	{ ACT_4, 21, "4.2 - Repair the Security Locks",  true  },
+	{ ACT_4, 22, "4.3 - Extract Greatest Treasure",  true  },
+	{ ACT_4, 23, "4.4 - Race Against the Guards",    true  },
+	{ ACT_4, 24, "4.5 - Final Vault Boss",           true  },
 };
 static const int CAMPAIGN_COUNT = sizeof(CAMPAIGN) / sizeof(CAMPAIGN[0]);
 
 typedef void (*TreeMutationCallback)(void* userData);
 
-const int MAX_LEVEL_DEFS = 12;
+const int MAX_LEVEL_DEFS = 20;
 const int MAX_STAGE_COUNT = 6;
 const int MAX_STAGE_KEYS = 24;
 const int MAX_BOSS_QUERIES = 6;
@@ -81,16 +90,25 @@ class LevelManager
 
 	AVLTree* activeTree;
 	AVLTree* scratchTree;
+	MaxHeap* activeHeap;
+	MaxHeap* scratchHeap;
 	SaveManager saveManager;
 	ScoreSystem scoreSystem;
 
-	// Undo ring/stack of tree snapshots + state
+	// Undo ring/stack of tree/heap snapshots + state
 	char undoBuffers[MAX_UNDO_HISTORY][SNAPSHOT_BUF_CAPACITY];
 	int undoSubIndex[MAX_UNDO_HISTORY];
 	int undoStageIndex[MAX_UNDO_HISTORY];
 	int undoDoubleStep[MAX_UNDO_HISTORY];
 	int undoIdentifiedCase[MAX_UNDO_HISTORY];
+	int undoHeapExtractedCount[MAX_UNDO_HISTORY];
 	int undoCount;
+
+	// Act 4 Heap gameplay state
+	int heapSelectedIndex;
+	int heapExtractedCount;
+	int heapTargetExtractions;
+	bool heapSortCompletedBadge;
 
 	// Level runtime state
 	int currentStage;
@@ -154,8 +172,9 @@ public:
 
 	void setTreeMutatedCallbacks(TreeMutationCallback willMutateCb, TreeMutationCallback didMutateCb, void* userData);
 
-	bool loadLevelFile(const char* fileName);
+	bool loadLevelFile(const char* fileName, bool append = false);
 	void loadDefaultLevels();
+	void loadDefaultAct4Levels();
 
 	int getLevelCount() const;
 	const LevelDefinition* getLevelDef(int index) const;
@@ -196,9 +215,27 @@ public:
 	bool isStageWaitingAdvance() const;
 	void saveEndlessRunToLeaderboard();
 
+	// Act 4 Heap player actions
+	bool isHeapMode(int mode) const;
+	bool isCurrentLevelHeap() const;
+	bool handleHeapIndexClick(int index);
+	bool handleHeapBuildAction();
+	bool handleHeapifyAction(int index);
+	bool handleHeapExtractMaxAction();
+	bool handleHeapSortAction();
+
 	// Accessors
 	AVLTree* getTree();
 	const AVLTree* getTree() const;
+	MaxHeap* getHeap();
+	const MaxHeap* getHeap() const;
+	int getHeapSelectedIndex() const;
+	void setHeapSelectedIndex(int idx);
+	int getHeapExtractedCount() const;
+	int getHeapTargetExtractions() const;
+	int getRecommendedHeapIndex() const;
+	bool hasFinalVaultBadge() const;
+	string getSortedArrayString() const;
 	ScoreSystem& getScoreSystem();
 	const ScoreSystem& getScoreSystem() const;
 	SaveManager& getSaveManager();
@@ -253,4 +290,5 @@ private:
 	void computeDoubleRotationPlan();
 	void computePredictionForNextKey();
 	void setupBossQuery(int queryIdx);
+	void checkAct4Completion();
 };

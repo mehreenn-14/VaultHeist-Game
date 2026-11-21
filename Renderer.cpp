@@ -1,11 +1,234 @@
 #include "Renderer.h"
 #include "GameFonts.h"
+#include "StartupScreen.h"
 using namespace std;
 
-Renderer::Renderer()
+namespace VaultBackdrop
 {
-	nodeCircle.setPointCount(32);
-	glowCircle.setPointCount(32);
+	static inline sf::Uint8 clampByte(int v)
+	{
+		if (v < 0) return 0;
+		if (v > 255) return 255;
+		return static_cast<sf::Uint8>(v);
+	}
+
+	void buildVerticalGradient(sf::VertexArray& va, float x, float y, float w, float h)
+	{
+		va.clear();
+		va.setPrimitiveType(sf::Triangles);
+		va.append(sf::Vertex(sf::Vector2f(x,     y),     COL_BG_TOP));
+		va.append(sf::Vertex(sf::Vector2f(x + w, y),     COL_BG_TOP));
+		va.append(sf::Vertex(sf::Vector2f(x + w, y + h), COL_BG_BOTTOM));
+		va.append(sf::Vertex(sf::Vector2f(x,     y),     COL_BG_TOP));
+		va.append(sf::Vertex(sf::Vector2f(x + w, y + h), COL_BG_BOTTOM));
+		va.append(sf::Vertex(sf::Vector2f(x,     y + h), COL_BG_BOTTOM));
+	}
+
+	void buildBlueprintGridTexture(sf::Texture& outTex)
+	{
+		// Faint vault schematic grid: thin (90, 205, 255, 18) lines every 48px
+		const unsigned int S = 192u; // 4 x 48px tile
+		sf::Image img;
+		img.create(S, S, sf::Color(0, 0, 0, 0));
+
+		for (unsigned int y = 0; y < S; ++y)
+		{
+			bool rowMinor = (y % 48u == 0u);
+			bool rowMajor = (y == 0u);
+			for (unsigned int x = 0; x < S; ++x)
+			{
+				bool colMinor = (x % 48u == 0u);
+				bool colMajor = (x == 0u);
+
+				if (rowMinor || colMinor)
+				{
+					sf::Uint8 a = 18u;
+					if (rowMajor || colMajor) a = 24u;
+					// Tiny faint crosshair accent at major 192px intersections
+					unsigned int dx = (x < 96u) ? x : (S - x);
+					unsigned int dy = (y < 96u) ? y : (S - y);
+					if ((dx <= 4u && dy == 0u) || (dy <= 4u && dx == 0u))
+					{
+						a = 38u;
+					}
+					img.setPixel(x, y, sf::Color(90, 205, 255, a));
+				}
+			}
+		}
+
+		outTex.loadFromImage(img);
+		outTex.setRepeated(true);
+		outTex.setSmooth(false);
+	}
+
+	void buildVignetteTexture(sf::Texture& outTex)
+	{
+		const unsigned int S = 256u;
+		sf::Image img;
+		img.create(S, S, sf::Color(0, 0, 0, 0));
+
+		const float invHalf = 2.0f / static_cast<float>(S - 1u);
+		for (unsigned int y = 0; y < S; ++y)
+		{
+			float ny = static_cast<float>(y) * invHalf - 1.0f;
+			for (unsigned int x = 0; x < S; ++x)
+			{
+				float nx = static_cast<float>(x) * invHalf - 1.0f;
+				float r = std::sqrt(nx * nx + ny * ny);
+				float t = (r - 0.40f) / (1.36f - 0.40f);
+				if (t < 0.0f) t = 0.0f;
+				if (t > 1.0f) t = 1.0f;
+				float s = t * t * (3.0f - 2.0f * t);
+				sf::Uint8 a = static_cast<sf::Uint8>(s * 212.0f);
+				img.setPixel(x, y, sf::Color(3, 5, 12, a));
+			}
+		}
+
+		outTex.loadFromImage(img);
+		outTex.setSmooth(true);
+	}
+
+	void buildRadialGlowTexture(sf::Texture& outTex, sf::Color col, sf::Uint8 peakAlpha)
+	{
+		const unsigned int S = 256u;
+		sf::Image img;
+		img.create(S, S, sf::Color(col.r, col.g, col.b, 0));
+
+		const float invHalf = 2.0f / static_cast<float>(S - 1u);
+		for (unsigned int y = 0; y < S; ++y)
+		{
+			float ny = static_cast<float>(y) * invHalf - 1.0f;
+			for (unsigned int x = 0; x < S; ++x)
+			{
+				float nx = static_cast<float>(x) * invHalf - 1.0f;
+				float r = std::sqrt(nx * nx + ny * ny);
+				if (r >= 1.0f) continue;
+				float falloff = 1.0f - r;
+				falloff = falloff * falloff;
+				sf::Uint8 a = static_cast<sf::Uint8>(static_cast<float>(peakAlpha) * falloff);
+				img.setPixel(x, y, sf::Color(col.r, col.g, col.b, a));
+			}
+		}
+
+		outTex.loadFromImage(img);
+		outTex.setSmooth(true);
+	}
+
+	void buildNodeGradientTexture(sf::Texture& outTex, sf::Color topLeftCol, sf::Color bottomRightCol)
+	{
+		// Antialiased 128x128 circle with radial highlight at top-left, shading darker toward bottom-right
+		const unsigned int S = 128u;
+		sf::Image img;
+		img.create(S, S, sf::Color(0, 0, 0, 0));
+
+		const float center = (static_cast<float>(S) - 1.0f) * 0.5f;
+		const float radius = center - 1.5f;
+		// Off-center highlight source at top-left of disc
+		const float hiX = center - radius * 0.34f;
+		const float hiY = center - radius * 0.36f;
+		const float maxGradDist = radius * 1.68f;
+
+		for (unsigned int y = 0; y < S; ++y)
+		{
+			float fy = static_cast<float>(y);
+			float dyC = fy - center;
+			for (unsigned int x = 0; x < S; ++x)
+			{
+				float fx = static_cast<float>(x);
+				float dxC = fx - center;
+				float distC = std::sqrt(dxC * dxC + dyC * dyC);
+				if (distC > radius + 1.0f) continue;
+
+				// Smooth edge antialiasing
+				float alphaF = 1.0f;
+				if (distC > radius - 1.0f)
+				{
+					alphaF = (radius + 1.0f - distC) * 0.5f;
+					if (alphaF < 0.0f) alphaF = 0.0f;
+					if (alphaF > 1.0f) alphaF = 1.0f;
+				}
+
+				float dxH = fx - hiX;
+				float dyH = fy - hiY;
+				float t = std::sqrt(dxH * dxH + dyH * dyH) / maxGradDist;
+				if (t < 0.0f) t = 0.0f;
+				if (t > 1.0f) t = 1.0f;
+				// Smooth curved specular falloff
+				float s = std::pow(t, 0.82f);
+
+				sf::Uint8 r = clampByte(static_cast<int>(topLeftCol.r + (bottomRightCol.r - topLeftCol.r) * s));
+				sf::Uint8 g = clampByte(static_cast<int>(topLeftCol.g + (bottomRightCol.g - topLeftCol.g) * s));
+				sf::Uint8 b = clampByte(static_cast<int>(topLeftCol.b + (bottomRightCol.b - topLeftCol.b) * s));
+				sf::Uint8 a = static_cast<sf::Uint8>(alphaF * 255.0f);
+				img.setPixel(x, y, sf::Color(r, g, b, a));
+			}
+		}
+
+		outTex.loadFromImage(img);
+		outTex.setSmooth(true);
+	}
+}
+
+Renderer::Renderer()
+	: treeStyleInitialized(false)
+	, niBgInitialized(false)
+	, niCachedW(0.0f)
+	, niCachedH(0.0f)
+	, niCachedActId(-1)
+	, niCachedLabel("")
+	, niCachedHover(false)
+	, niGeometryBuilt(false)
+{
+	nodeCircle.setPointCount(48);
+	glowCircle.setPointCount(48);
+}
+
+void Renderer::initTreeNodeStyle()
+{
+	if (treeStyleInitialized) return;
+	VaultBackdrop::buildRadialGlowTexture(treeGlowTex, sf::Color::White, 255u);
+	treeGlowSprite.setTexture(treeGlowTex, true);
+	treeGlowSprite.setOrigin(128.0f, 128.0f);
+
+	// 0: Balanced emerald, 1: Warning amber/gold, 2: Violation crimson, 3: Visited/focus blue
+	VaultBackdrop::buildNodeGradientTexture(treeDiscTex[0], sf::Color(68, 178, 128), sf::Color(14, 42, 34));
+	VaultBackdrop::buildNodeGradientTexture(treeDiscTex[1], sf::Color(175, 138, 48), sf::Color(44, 34, 14));
+	VaultBackdrop::buildNodeGradientTexture(treeDiscTex[2], sf::Color(192, 54, 76),  sf::Color(58, 14, 24));
+	VaultBackdrop::buildNodeGradientTexture(treeDiscTex[3], sf::Color(70, 170, 240), sf::Color(18, 46, 98));
+
+	treeDiscSprite.setTexture(treeDiscTex[0], true);
+	treeDiscSprite.setOrigin(64.0f, 64.0f);
+	treeStyleInitialized = true;
+}
+
+void Renderer::drawCurvyGlowArc(sf::RenderWindow& window, float cx, float cy, float radius,
+	float startAngle, float sweepAngle, float maxThickness, sf::Color color)
+{
+	const int SEGS = 22;
+	const float PI_F = 3.14159265358979323846f;
+
+	treeArcVA.clear();
+	treeArcVA.setPrimitiveType(sf::TriangleStrip);
+
+	for (int s = 0; s <= SEGS; ++s)
+	{
+		float frac = static_cast<float>(s) / static_cast<float>(SEGS);
+		float ang = startAngle + sweepAngle * frac;
+		// Smooth sine taper so arc ribbons curve gracefully to fine glowing tips
+		float taper = std::sin(frac * PI_F);
+		float halfW = maxThickness * 0.5f * (0.15f + 0.85f * taper);
+		sf::Uint8 a = static_cast<sf::Uint8>(static_cast<float>(color.a) * (0.18f + 0.82f * taper));
+		sf::Color vCol(color.r, color.g, color.b, a);
+
+		float ca = std::cos(ang);
+		float sa = std::sin(ang);
+		float rOut = radius + halfW;
+		float rIn  = radius - halfW;
+		treeArcVA.append(sf::Vertex(sf::Vector2f(cx + ca * rOut, cy + sa * rOut), vCol));
+		treeArcVA.append(sf::Vertex(sf::Vector2f(cx + ca * rIn,  cy + sa * rIn),  vCol));
+	}
+
+	window.draw(treeArcVA);
 }
 
 void Renderer::drawEdgeLine(sf::RenderWindow& window, float x1, float y1, float x2, float y2, float thickness, sf::Color color)
@@ -98,11 +321,17 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		}
 	}
 
-	// 3. Draw nodes, pulsing gold pivot ring, and badges
+	// 3. Draw fancy glowing curvy nodes, pulsing gold pivot ring, and badges
+	initTreeNodeStyle();
 	sf::Text textItem;
 	const sf::Font* nodeFont = GameFonts::manlineSlabsFont();
-	textItem.setFont(nodeFont != nullptr ? *nodeFont : font);
-	float pulse = 0.5f + 0.5f * sin(pulseClock.getElapsedTime().asSeconds() * 4.0f);
+	const sf::Font* smallFont = GameFonts::gartuxGridFont();
+	const sf::Font& keyFontRef = (nodeFont != nullptr) ? *nodeFont : font;
+	const sf::Font& badgeFontRef = (smallFont != nullptr) ? *smallFont : keyFontRef;
+	textItem.setFont(keyFontRef);
+	float elapsed = pulseClock.getElapsedTime().asSeconds();
+	float pulse = 0.5f + 0.5f * sin(elapsed * 3.6f);
+	const float PI_F = 3.14159265358979323846f;
 
 	for (int i = 0; i < count; i++)
 	{
@@ -122,19 +351,20 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		bool isTaggedUnbalanced = (levelMode == LEVEL_MODE_BADGES && levelMgr != nullptr && levelMgr->isUnbalancedNodeFound(node->id));
 		bool isSelected = (node->id == selectedNodeId);
 		bool isHovered = (node->id == hoveredNodeId);
+		bool isExpectedPivot = (expectedPivotId != 0 && node->id == expectedPivotId);
 
-		sf::Color fillColor(24, 64, 52, 235);
-		sf::Color outlineColor(75, 225, 135, 240);
+		int discIdx = 0; // balanced emerald
+		sf::Color outlineColor(75, 225, 135, 245);
 
 		if (isViolation)
 		{
-			fillColor = sf::Color(92, 24, 38, 240);
+			discIdx = 2; // violation crimson
 			outlineColor = sf::Color(245, 75, 85, 255);
 		}
 		else if (levelMode != LEVEL_MODE_BADGES && (bf == 1 || bf == -1))
 		{
-			fillColor = sf::Color(68, 58, 26, 235);
-			outlineColor = sf::Color(245, 200, 65, 240);
+			discIdx = 1; // warning amber/gold
+			outlineColor = sf::Color(245, 200, 65, 245);
 		}
 
 		if (isBossTarget)
@@ -143,44 +373,168 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		}
 		if (isVisited || isRotatePivot)
 		{
-			fillColor = sf::Color(28, 78, 138, 245);
+			discIdx = 3; // visited/rotate blue
 			outlineColor = sf::Color(90, 205, 255, 255);
 		}
 
-		// Outer glow for visited / selected / hovered / tagged
-		if (isSelected || isHovered || isVisited || isTaggedUnbalanced)
+		float nodePhase = static_cast<float>(node->id) * 0.73f;
+		float nodePulse = 0.5f + 0.5f * std::sin(elapsed * 2.1f + nodePhase);
+
+		// A. Soft ambient radial glow halo behind every node
+		sf::Color auraCol = outlineColor;
+		float auraRadius = r * (2.05f + 0.12f * nodePulse);
+		sf::Uint8 auraAlpha = static_cast<sf::Uint8>(72.0f + 26.0f * nodePulse);
+
+		if (isSelected)
 		{
-			float glowR = r + 7.0f;
-			glowCircle.setRadius(glowR);
-			glowCircle.setOrigin(glowR, glowR);
-			glowCircle.setPosition(cx, cy);
-			sf::Color gCol = isTaggedUnbalanced ? sf::Color(90, 240, 140, 110)
-				: (isSelected ? sf::Color(250, 156, 223, 135) : sf::Color(100, 190, 255, 85));
-			glowCircle.setFillColor(gCol);
+			auraCol = sf::Color(250, 156, 223);
+			auraRadius = r * 2.45f;
+			auraAlpha = 155u;
+		}
+		else if (isVisited || isRotatePivot)
+		{
+			auraCol = sf::Color(90, 205, 255);
+			auraRadius = r * 2.35f;
+			auraAlpha = 145u;
+		}
+		else if (isTaggedUnbalanced)
+		{
+			auraCol = sf::Color(90, 245, 150);
+			auraRadius = r * 2.30f;
+			auraAlpha = 140u;
+		}
+		else if (isHovered)
+		{
+			auraRadius = r * 2.30f;
+			auraAlpha = 135u;
+		}
+
+		float glowScale = (auraRadius * 2.0f) / 256.0f;
+		treeGlowSprite.setScale(glowScale, glowScale);
+		treeGlowSprite.setPosition(cx, cy);
+		treeGlowSprite.setColor(sf::Color(auraCol.r, auraCol.g, auraCol.b, auraAlpha));
+		window.draw(treeGlowSprite);
+
+		// B. Soft drop shadow beneath the orb
+		glowCircle.setRadius(r * 1.04f);
+		glowCircle.setOrigin(r * 1.04f, r * 1.04f);
+		glowCircle.setPosition(cx, cy + 4.5f);
+		glowCircle.setFillColor(sf::Color(4, 6, 16, 118));
+		glowCircle.setOutlineThickness(0.0f);
+		window.draw(glowCircle);
+
+		// C. Curvy, glowy orbital ring system around every node
+		float orbitR = r + 4.4f + (isHovered ? 1.2f : 0.0f);
+		float orbitRot = elapsed * 0.55f + nodePhase;
+
+		// Faint continuous ethereal outer halo ring
+		nodeCircle.setRadius(orbitR);
+		nodeCircle.setOrigin(orbitR, orbitR);
+		nodeCircle.setPosition(cx, cy);
+		nodeCircle.setFillColor(sf::Color::Transparent);
+		nodeCircle.setOutlineThickness(1.3f);
+		nodeCircle.setOutlineColor(sf::Color(
+			outlineColor.r, outlineColor.g, outlineColor.b,
+			static_cast<sf::Uint8>((isHovered || isSelected) ? 125u : 68u)));
+		window.draw(nodeCircle);
+
+		// Two opposing sweeping curvy glowing arc crescents orbiting the node
+		sf::Color arcTint = isSelected ? sf::Color(250, 175, 232, 225)
+			: sf::Color(
+				static_cast<sf::Uint8>((outlineColor.r + 255) / 2),
+				static_cast<sf::Uint8>((outlineColor.g + 255) / 2),
+				static_cast<sf::Uint8>((outlineColor.b + 255) / 2),
+				static_cast<sf::Uint8>(isHovered ? 235u : 175u));
+		drawCurvyGlowArc(window, cx, cy, orbitR, orbitRot,        1.75f, 2.8f, arcTint);
+		drawCurvyGlowArc(window, cx, cy, orbitR, orbitRot + PI_F, 1.75f, 2.8f, arcTint);
+
+		// Tiny glowing pearl accents at the mid-crest of each curvy arc
+		for (int p = 0; p < 2; ++p)
+		{
+			float pAng = orbitRot + 0.875f + (p == 1 ? PI_F : 0.0f);
+			float px = cx + std::cos(pAng) * orbitR;
+			float py = cy + std::sin(pAng) * orbitR;
+			glowCircle.setRadius(2.0f);
+			glowCircle.setOrigin(2.0f, 2.0f);
+			glowCircle.setPosition(px, py);
+			glowCircle.setFillColor(sf::Color(255, 252, 255, isHovered ? 235u : 175u));
+			glowCircle.setOutlineThickness(0.0f);
 			window.draw(glowCircle);
 		}
 
+		// D. Glossy radial-gradient node circle body
+		treeDiscSprite.setTexture(treeDiscTex[discIdx], false);
+		float discScale = (r * 2.0f) / 128.0f;
+		treeDiscSprite.setScale(discScale, discScale);
+		treeDiscSprite.setPosition(cx, cy);
+		treeDiscSprite.setColor(sf::Color::White);
+		window.draw(treeDiscSprite);
+
+		// Curved specular glass highlight crescent inside top-left of circle
+		drawCurvyGlowArc(window, cx, cy, r - 3.6f, -PI_F * 0.92f, PI_F * 0.56f, 3.0f,
+			sf::Color(255, 255, 255, 95));
+
+		// Subtle 1px inner glassy rim
+		nodeCircle.setRadius(r - 2.0f);
+		nodeCircle.setOrigin(r - 2.0f, r - 2.0f);
+		nodeCircle.setPosition(cx, cy);
+		nodeCircle.setFillColor(sf::Color::Transparent);
+		nodeCircle.setOutlineThickness(1.0f);
+		nodeCircle.setOutlineColor(sf::Color(255, 255, 255, 72));
+		window.draw(nodeCircle);
+
+		// Crisp luminous main circle outline
 		nodeCircle.setRadius(r);
 		nodeCircle.setOrigin(r, r);
 		nodeCircle.setPosition(cx, cy);
-		nodeCircle.setFillColor(fillColor);
-		nodeCircle.setOutlineThickness(isSelected ? 3.5f : 2.5f);
-		nodeCircle.setOutlineColor(isSelected ? sf::Color(255, 240, 250) : outlineColor);
+		nodeCircle.setFillColor(sf::Color::Transparent);
+		nodeCircle.setOutlineThickness(isSelected ? 3.2f : 2.4f);
+		nodeCircle.setOutlineColor(isSelected ? sf::Color(255, 232, 250) : outlineColor);
 		window.draw(nodeCircle);
 
-		// Pulsing gold ring on the expected pivot / next boss node (Part 2.4 & 5.2)
-		if (expectedPivotId != 0 && node->id == expectedPivotId)
+		// E. Pulsing glowy curvy gold ring on the expected pivot / next boss node
+		if (isExpectedPivot)
 		{
-			sf::CircleShape ring(r + 6.0f + pulse * 3.0f);
-			ring.setOrigin(ring.getRadius(), ring.getRadius());
-			ring.setPosition(cx, cy);
-			ring.setFillColor(sf::Color::Transparent);
-			ring.setOutlineThickness(3.0f);
-			ring.setOutlineColor(sf::Color(255, 215, 0, static_cast<sf::Uint8>(150 + pulse * 105)));
-			window.draw(ring);
+			float goldR = r + 7.2f + pulse * 2.4f;
+
+			// Soft warm golden radial halo
+			float goldGlowScale = ((goldR + 18.0f) * 2.0f) / 256.0f;
+			treeGlowSprite.setScale(goldGlowScale, goldGlowScale);
+			treeGlowSprite.setPosition(cx, cy);
+			treeGlowSprite.setColor(sf::Color(255, 215, 65, static_cast<sf::Uint8>(75.0f + 55.0f * pulse)));
+			window.draw(treeGlowSprite);
+
+			// Soft continuous golden ring
+			nodeCircle.setRadius(goldR);
+			nodeCircle.setOrigin(goldR, goldR);
+			nodeCircle.setPosition(cx, cy);
+			nodeCircle.setFillColor(sf::Color::Transparent);
+			nodeCircle.setOutlineThickness(1.8f);
+			nodeCircle.setOutlineColor(sf::Color(255, 215, 60, static_cast<sf::Uint8>(120.0f + 95.0f * pulse)));
+			window.draw(nodeCircle);
+
+			// Two counter-rotating curvy glowing gold ribbon arcs + bright sparks
+			float goldRot = -elapsed * 1.15f;
+			sf::Color goldArc(255, 228, 105, static_cast<sf::Uint8>(190.0f + 65.0f * pulse));
+			drawCurvyGlowArc(window, cx, cy, goldR, goldRot,        2.05f, 3.8f, goldArc);
+			drawCurvyGlowArc(window, cx, cy, goldR, goldRot + PI_F, 2.05f, 3.8f, goldArc);
+
+			for (int p = 0; p < 2; ++p)
+			{
+				float sAng = goldRot + 1.025f + (p == 1 ? PI_F : 0.0f);
+				float sx = cx + std::cos(sAng) * goldR;
+				float sy = cy + std::sin(sAng) * goldR;
+				glowCircle.setRadius(3.0f);
+				glowCircle.setOrigin(3.0f, 3.0f);
+				glowCircle.setPosition(sx, sy);
+				glowCircle.setFillColor(sf::Color(255, 248, 200, static_cast<sf::Uint8>(195.0f + 60.0f * pulse)));
+				glowCircle.setOutlineThickness(0.0f);
+				window.draw(glowCircle);
+			}
 		}
 
 		// Key label centred inside node
+		textItem.setFont(keyFontRef);
 		textItem.setString(to_string(node->key));
 		textItem.setCharacterSize(r < 20.0f ? GameFonts::scaleFont(11u) : GameFonts::scaleFont(15u));
 		textItem.setStyle(sf::Text::Bold);
@@ -190,65 +544,144 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		textItem.setPosition(cx, cy - 2.0f);
 		window.draw(textItem);
 
-		// Draw Balance Factor Badge (with text + non-colour symbol: OK, ~, or !)
+		// Draw Balance Factor Badge (curved, designed vault pill with status glow & accents)
 		if (count <= 80)
 		{
 			string bfSign = (bf > 0) ? ("+" + to_string(bf)) : to_string(bf);
 			string sym = "OK";
-			sf::Color badgeFill(28, 120, 72, 230);
-			sf::Color badgeOutline(90, 235, 145, 235);
+			sf::Color badgeFillL(16, 76, 52, 236);
+			sf::Color badgeFillR(28, 126, 78, 240);
+			sf::Color badgeOutline(90, 235, 145, 242);
 
 			if (isViolation)
 			{
 				sym = "!";
-				badgeFill = sf::Color(165, 32, 45, 240);
-				badgeOutline = sf::Color(255, 110, 115, 250);
+				badgeFillL = sf::Color(108, 20, 34, 242);
+				badgeFillR = sf::Color(172, 34, 52, 246);
+				badgeOutline = sf::Color(255, 110, 118, 250);
 			}
 			else if (levelMode != LEVEL_MODE_BADGES && (bf == 1 || bf == -1))
 			{
 				sym = "~";
-				badgeFill = sf::Color(135, 102, 20, 235);
-				badgeOutline = sf::Color(255, 215, 80, 240);
+				badgeFillL = sf::Color(86, 62, 14, 238);
+				badgeFillR = sf::Color(146, 106, 22, 242);
+				badgeOutline = sf::Color(255, 215, 80, 245);
 			}
 
 			if (isTaggedUnbalanced)
 			{
 				sym = "TAG";
-				badgeFill = sf::Color(40, 145, 90, 245);
+				badgeFillL = sf::Color(22, 92, 62, 242);
+				badgeFillR = sf::Color(42, 152, 94, 246);
+				badgeOutline = sf::Color(110, 248, 165, 250);
 			}
 
 			string badgeStr = "BF:" + bfSign + " " + sym;
-			textItem.setString(badgeStr);
-			textItem.setCharacterSize(GameFonts::scaleFont(10u));
-			textItem.setStyle(sf::Text::Bold);
-			sf::FloatRect bb = textItem.getLocalBounds();
+			unsigned int bfCharSz = GameFonts::scaleFont(10u);
+			sf::Vector2f bbSz = GameFonts::measureGartuxText(badgeStr, bfCharSz, sf::Text::Bold, keyFontRef);
 
-			float bw = bb.width + 14.0f;
-			float bh = 21.0f;
+			float bw = bbSz.x + 24.0f;
+			float bh = 22.0f;
+			float br = bh * 0.5f;
 			float bx = cx - bw * 0.5f;
-			float by = cy - r - bh - 5.0f;
+			float by = cy - r - bh - 7.0f;
 
-			badgeRect.setSize(sf::Vector2f(bw, bh));
-			badgeRect.setPosition(bx, by);
-			badgeRect.setFillColor(badgeFill);
-			badgeRect.setOutlineThickness(1.4f);
-			badgeRect.setOutlineColor(badgeOutline);
-			window.draw(badgeRect);
+			// 1. Soft drop shadow beneath curved badge
+			UIProcedural::buildRoundedRectangle(badgeShadowVA,
+				bx + 1.0f, by + 2.5f, bw, bh, br,
+				sf::Color(4, 6, 16, 135), sf::Color(4, 6, 16, 135), 8);
+			window.draw(badgeShadowVA);
 
-			textItem.setOrigin(bb.left + bb.width * 0.5f, bb.top + bb.height * 0.5f);
-			textItem.setPosition(bx + bw * 0.5f, by + bh * 0.5f);
-			window.draw(textItem);
+			// 2. Subtle outer glow around curved pill
+			UIProcedural::buildRoundedRectangleOutline(badgeGlowVA,
+				bx - 2.5f, by - 2.5f, bw + 5.0f, bh + 5.0f, br + 2.5f, 3.0f,
+				sf::Color(badgeOutline.r, badgeOutline.g, badgeOutline.b, 58),
+				sf::Color(badgeOutline.r, badgeOutline.g, badgeOutline.b, 58), 8);
+			window.draw(badgeGlowVA);
+
+			// 3. Curved gradient pill body
+			UIProcedural::buildRoundedRectangle(badgeBodyVA,
+				bx, by, bw, bh, br, badgeFillL, badgeFillR, 8);
+			window.draw(badgeBodyVA);
+
+			// 4. Crisp curved border outline
+			UIProcedural::buildRoundedRectangleOutline(badgeOutlineVA,
+				bx, by, bw, bh, br, 1.5f, badgeOutline,
+				sf::Color(
+					static_cast<sf::Uint8>((badgeOutline.r + 255) / 2),
+					static_cast<sf::Uint8>((badgeOutline.g + 255) / 2),
+					static_cast<sf::Uint8>((badgeOutline.b + 255) / 2),
+					badgeOutline.a), 8);
+			window.draw(badgeOutlineVA);
+
+			// 5. Aesthetic badge design: top glass highlight, left/right diamond pips & bottom pointer notch
+			badgeDecorVA.clear();
+			badgeDecorVA.setPrimitiveType(sf::Triangles);
+
+			// Top subtle glass sheen strip inside the pill
+			float sheenX0 = bx + br * 0.85f;
+			float sheenX1 = bx + bw - br * 0.85f;
+			float sheenY0 = by + 2.0f;
+			float sheenY1 = by + 3.4f;
+			sf::Color sheenFade(255, 255, 255, 10);
+			sf::Color sheenMid(255, 255, 255, 78);
+			float sheenMidX = (sheenX0 + sheenX1) * 0.5f;
+			// Left half of sheen
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenX0,   sheenY0), sheenFade));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenMidX, sheenY0), sheenMid));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenMidX, sheenY1), sheenMid));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenX0,   sheenY0), sheenFade));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenMidX, sheenY1), sheenMid));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenX0,   sheenY1), sheenFade));
+			// Right half of sheen
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenMidX, sheenY0), sheenMid));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenX1,   sheenY0), sheenFade));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenX1,   sheenY1), sheenFade));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenMidX, sheenY0), sheenMid));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenX1,   sheenY1), sheenFade));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(sheenMidX, sheenY1), sheenMid));
+
+			// Left & right tiny diamond accents tucked inside the curved ends
+			sf::Color pipCol(
+				static_cast<sf::Uint8>((badgeOutline.r + 255) / 2),
+				static_cast<sf::Uint8>((badgeOutline.g + 255) / 2),
+				static_cast<sf::Uint8>((badgeOutline.b + 255) / 2),
+				225);
+			float pipXs[2] = { bx + 6.5f, bx + bw - 6.5f };
+			float pipY = by + bh * 0.5f;
+			for (int p = 0; p < 2; ++p)
+			{
+				float px = pipXs[p];
+				const float pr = 2.4f;
+				badgeDecorVA.append(sf::Vertex(sf::Vector2f(px,      pipY - pr), pipCol));
+				badgeDecorVA.append(sf::Vertex(sf::Vector2f(px + pr, pipY),      pipCol));
+				badgeDecorVA.append(sf::Vertex(sf::Vector2f(px,      pipY + pr), pipCol));
+				badgeDecorVA.append(sf::Vertex(sf::Vector2f(px,      pipY - pr), pipCol));
+				badgeDecorVA.append(sf::Vertex(sf::Vector2f(px,      pipY + pr), pipCol));
+				badgeDecorVA.append(sf::Vertex(sf::Vector2f(px - pr, pipY),      pipCol));
+			}
+
+			// Small centred pointer jewel notch on bottom edge pointing toward the node
+			float tipY = by + bh + 4.0f;
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(cx - 4.2f, by + bh - 0.5f), badgeOutline));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(cx + 4.2f, by + bh - 0.5f), badgeOutline));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(cx,        tipY),           badgeOutline));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(cx - 2.6f, by + bh - 0.8f), badgeFillR));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(cx + 2.6f, by + bh - 0.8f), badgeFillR));
+			badgeDecorVA.append(sf::Vertex(sf::Vector2f(cx,        tipY - 1.4f),    badgeFillR));
+
+			window.draw(badgeDecorVA);
+
+			// 6. Crisp centred BF text (GartuxGrid letters + clean fallback digits/symbols)
+			GameFonts::drawGartuxText(window, badgeStr,
+				bx + bw * 0.5f, by + bh * 0.5f, bfCharSz,
+				sf::Color::White, sf::Text::Bold, keyFontRef, true, true);
 
 			// Subtree size & height label below node
 			string subLabel = "h:" + to_string(node->height) + " sz:" + to_string(node->size);
-			textItem.setString(subLabel);
-			textItem.setCharacterSize(GameFonts::scaleFont(10u));
-			textItem.setStyle(sf::Text::Regular);
-			textItem.setFillColor(sf::Color(190, 210, 245, 215));
-			sf::FloatRect sb = textItem.getLocalBounds();
-			textItem.setOrigin(sb.left + sb.width * 0.5f, sb.top);
-			textItem.setPosition(cx, cy + r + 4.0f);
-			window.draw(textItem);
+			GameFonts::drawGartuxText(window, subLabel,
+				cx, cy + r + 5.0f, GameFonts::scaleFont(10u),
+				sf::Color(190, 210, 245, 215), sf::Text::Regular, keyFontRef, true, false);
 		}
 	}
 }
@@ -291,24 +724,22 @@ void Renderer::drawHoverTooltip(sf::RenderWindow& window,
 	t.setPosition(x + 14.0f, y + 10.0f);
 	window.draw(t);
 
-	t.setStyle(sf::Text::Regular);
-	t.setCharacterSize(GameFonts::scaleFont(13u));
-	t.setFillColor(sf::Color(215, 225, 248));
-
 	int bf = hoveredNode->balanceFactor;
 	string bfStatus = (bf >= -1 && bf <= 1) ? " [Balanced]" : " [VIOLATION!]";
+	sf::Color bodyCol(215, 225, 248);
+	unsigned int bodySz = GameFonts::scaleFont(13u);
 
-	t.setString("Height: " + to_string(hoveredNode->height) + "   Depth: " + to_string(hoveredNode->depth));
-	t.setPosition(x + 14.0f, y + 44.0f);
-	window.draw(t);
+	GameFonts::drawGartuxText(window,
+		"Height: " + to_string(hoveredNode->height) + "   Depth: " + to_string(hoveredNode->depth),
+		x + 14.0f, y + 44.0f, bodySz, bodyCol, sf::Text::Regular, font);
 
-	t.setString("Balance Factor: " + to_string(bf) + bfStatus);
-	t.setPosition(x + 14.0f, y + 74.0f);
-	window.draw(t);
+	GameFonts::drawGartuxText(window,
+		"Balance Factor: " + to_string(bf) + bfStatus,
+		x + 14.0f, y + 74.0f, bodySz, bodyCol, sf::Text::Regular, font);
 
-	t.setString("Subtree Size: " + to_string(hoveredNode->size));
-	t.setPosition(x + 14.0f, y + 104.0f);
-	window.draw(t);
+	GameFonts::drawGartuxText(window,
+		"Subtree Size: " + to_string(hoveredNode->size),
+		x + 14.0f, y + 104.0f, bodySz, bodyCol, sf::Text::Regular, font);
 }
 
 static const unsigned int PANEL_BUTTON_FONT_SIZE = 18u;
@@ -365,42 +796,59 @@ std::vector<PanelButtonRect> Renderer::computePanelButtons(const LevelManager& l
 		buttons.push_back(r);
 	};
 
-	if (mode == LEVEL_MODE_DOUBLE_ROT && levelMgr.getDoubleRotStep() == 0)
+	if (levelMgr.isHeapMode(mode))
 	{
-		appendEntry(PANEL_ACT_IDENTIFY_LR, "Identify LR", true);
-		appendEntry(PANEL_ACT_IDENTIFY_RL, "Identify RL", true);
-	}
-	else if (mode == LEVEL_MODE_PREDICT || mode == LEVEL_MODE_ENDLESS)
-	{
-		appendEntry(PANEL_ACT_PREDICT_NONE, "Predict NONE", true);
-		appendEntry(PANEL_ACT_PREDICT_LL,   "Predict LL",   true);
-		appendEntry(PANEL_ACT_PREDICT_RR,   "Predict RR",   true);
-		appendEntry(PANEL_ACT_PREDICT_LR,   "Predict LR",   true);
-		appendEntry(PANEL_ACT_PREDICT_RL,   "Predict RL",   true);
-	}
-	else if (mode == LEVEL_MODE_BOSS_OS)
-	{
-		appendEntry(PANEL_ACT_BOSS_AUTO, "Auto-Step", true);
-	}
+		const MaxHeap* heap = levelMgr.getHeap();
+		bool hasHeap = (heap != nullptr);
+		bool isMax = hasHeap && heap->isMaxHeap();
+		int hSize = hasHeap ? heap->getHeapSize() : 0;
+		bool canBuild = (mode == LEVEL_MODE_HEAP_BUILD || mode == LEVEL_MODE_HEAP_RACE || mode == LEVEL_MODE_HEAP_BOSS) && !isMax && hSize > 0;
+		bool canHeapify = hSize > 0 && (!isMax || levelMgr.getHeapSelectedIndex() >= 0);
+		bool canExtract = (mode == LEVEL_MODE_HEAP_EXTRACT || mode == LEVEL_MODE_HEAP_RACE || mode == LEVEL_MODE_HEAP_BOSS) && hSize > 0;
+		bool canSort = (mode == LEVEL_MODE_HEAP_RACE || mode == LEVEL_MODE_HEAP_BOSS) && hSize > 0;
 
-	// Always present in Act 3: Rotate Left, Rotate Right, Undo, Reset Level, Back to Map
-	appendEntry(PANEL_ACT_ROTATE_LEFT,  "Rotate Left",  canRotLeft);
-	appendEntry(PANEL_ACT_ROTATE_RIGHT, "Rotate Right", canRotRight);
-	appendEntry(PANEL_ACT_UNDO,         "Undo",         levelMgr.canUndo());
-	appendEntry(PANEL_ACT_RESET,        "Reset Level",  true);
-	appendEntry(PANEL_ACT_BACK_TO_MAP,  "Back to Map",  true);
+		appendEntry(PANEL_ACT_HEAP_BUILD,   "Build Max Heap", canBuild);
+		appendEntry(PANEL_ACT_HEAPIFY,      "Heapify",        canHeapify);
+		appendEntry(PANEL_ACT_HEAP_EXTRACT, "Extract Max",    canExtract);
+		appendEntry(PANEL_ACT_HEAP_SORT,    (mode == LEVEL_MODE_HEAP_RACE) ? "Heap Sort Step" : "Heap Sort", canSort);
+		appendEntry(PANEL_ACT_UNDO,         "Undo",           levelMgr.canUndo());
+		appendEntry(PANEL_ACT_REPLAY,       "Replay",         hasHeap && heap->getEventLog().getCount() > 0);
+		appendEntry(PANEL_ACT_RESET,        "Reset Level",    true);
+		appendEntry(PANEL_ACT_BACK_TO_MAP,  "Back to Map",    true);
+	}
+	else
+	{
+		if (mode == LEVEL_MODE_DOUBLE_ROT && levelMgr.getDoubleRotStep() == 0)
+		{
+			appendEntry(PANEL_ACT_IDENTIFY_LR, "Identify LR", true);
+			appendEntry(PANEL_ACT_IDENTIFY_RL, "Identify RL", true);
+		}
+		else if (mode == LEVEL_MODE_PREDICT || mode == LEVEL_MODE_ENDLESS)
+		{
+			appendEntry(PANEL_ACT_PREDICT_NONE, "Predict NONE", true);
+			appendEntry(PANEL_ACT_PREDICT_LL,   "Predict LL",   true);
+			appendEntry(PANEL_ACT_PREDICT_RR,   "Predict RR",   true);
+			appendEntry(PANEL_ACT_PREDICT_LR,   "Predict LR",   true);
+			appendEntry(PANEL_ACT_PREDICT_RL,   "Predict RL",   true);
+		}
+		else if (mode == LEVEL_MODE_BOSS_OS)
+		{
+			appendEntry(PANEL_ACT_BOSS_AUTO, "Auto-Step", true);
+		}
+
+		// Always present in Act 3: Rotate Left, Rotate Right, Undo, Reset Level, Back to Map
+		appendEntry(PANEL_ACT_ROTATE_LEFT,  "Rotate Left",  canRotLeft);
+		appendEntry(PANEL_ACT_ROTATE_RIGHT, "Rotate Right", canRotRight);
+		appendEntry(PANEL_ACT_UNDO,         "Undo",         levelMgr.canUndo());
+		appendEntry(PANEL_ACT_RESET,        "Reset Level",  true);
+		appendEntry(PANEL_ACT_BACK_TO_MAP,  "Back to Map",  true);
+	}
 
 	// Measure the widest label in this mode to define a uniform column width with generous padding
-	const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
-	const sf::Font& measureFont = (bodyFont != nullptr) ? *bodyFont : font;
-	sf::Text measureTxt("", measureFont, PANEL_BUTTON_FONT_SIZE);
-	measureTxt.setStyle(sf::Text::Bold);
-
 	float maxLabelW = 0.0f;
 	for (size_t i = 0; i < buttons.size(); i++)
 	{
-		measureTxt.setString(buttons[i].label);
-		float lw = measureTxt.getLocalBounds().width;
+		float lw = GameFonts::measureGartuxText(buttons[i].label, PANEL_BUTTON_FONT_SIZE, sf::Text::Bold, font).x;
 		if (lw > maxLabelW) maxLabelW = lw;
 	}
 
@@ -505,61 +953,55 @@ void Renderer::drawOperationPanel(sf::RenderWindow& window,
 
 	if (mode == LEVEL_MODE_BADGES)
 	{
-		txt.setString("Tagged: " + to_string(levelMgr.getUnbalancedFoundCount()) + " / " +
+		string infoStr = "Tagged: " + to_string(levelMgr.getUnbalancedFoundCount()) + " / " +
 			to_string(levelMgr.getUnbalancedTotal()) +
 			"\n" + selLine +
-			"\nClick all RED [!] rooms.\nGreen [OK]: -1, 0, +1.");
-		txt.setPosition(panelX + 14.0f, panelY + 40.0f);
-		window.draw(txt);
+			"\nClick all RED [!] rooms.\nGreen [OK]: -1, 0, +1.";
+		GameFonts::drawGartuxText(window, infoStr, panelX + 14.0f, panelY + 40.0f,
+			GameFonts::scaleFont(13u), sf::Color(210, 222, 248), sf::Text::Regular, font);
 	}
 	else if (mode == LEVEL_MODE_SINGLE_ROT)
 	{
-		txt.setString("Stage: " + to_string(levelMgr.getCurrentStage() + 1) + " / " +
+		string infoStr = "Stage: " + to_string(levelMgr.getCurrentStage() + 1) + " / " +
 			to_string(levelMgr.getTotalStages()) +
 			"\n" + selLine +
-			"\n1) Click gold-ring pivot\n2) Click Rotate Left/Right");
-		txt.setPosition(panelX + 14.0f, panelY + 40.0f);
-		window.draw(txt);
+			"\n1) Click gold-ring pivot\n2) Click Rotate Left/Right";
+		GameFonts::drawGartuxText(window, infoStr, panelX + 14.0f, panelY + 40.0f,
+			GameFonts::scaleFont(13u), sf::Color(210, 222, 248), sf::Text::Regular, font);
 	}
 	else if (mode == LEVEL_MODE_DOUBLE_ROT)
 	{
 		int dStep = levelMgr.getDoubleRotStep();
 		string stepDesc = (dStep == 0) ? "Step 1/3: Identify LR/RL"
 			: ((dStep == 1) ? "Step 2/3: Rotate Child" : "Step 3/3: Rotate Pivot");
-		txt.setString("Stage: " + to_string(levelMgr.getCurrentStage() + 1) + " / " +
+		string infoStr = "Stage: " + to_string(levelMgr.getCurrentStage() + 1) + " / " +
 			to_string(levelMgr.getTotalStages()) +
-			"\n" + stepDesc + "\n" + selLine);
-		txt.setPosition(panelX + 14.0f, panelY + 40.0f);
-		window.draw(txt);
+			"\n" + stepDesc + "\n" + selLine;
+		GameFonts::drawGartuxText(window, infoStr, panelX + 14.0f, panelY + 40.0f,
+			GameFonts::scaleFont(13u), sf::Color(210, 222, 248), sf::Text::Regular, font);
 	}
 	else if (mode == LEVEL_MODE_PREDICT)
 	{
-		txt.setStyle(sf::Text::Bold);
-		txt.setCharacterSize(GameFonts::scaleFont(18u));
-		txt.setFillColor(sf::Color(255, 215, 70));
-		txt.setString("Next key: " + to_string(levelMgr.getNextPredictionKey()));
-		txt.setPosition(panelX + 14.0f, panelY + 42.0f);
-		window.draw(txt);
+		GameFonts::drawGartuxText(window, "Next key: " + to_string(levelMgr.getNextPredictionKey()),
+			panelX + 14.0f, panelY + 42.0f, GameFonts::scaleFont(18u),
+			sf::Color(255, 215, 70), sf::Text::Bold, font);
 
-		txt.setStyle(sf::Text::Regular);
-		txt.setCharacterSize(GameFonts::scaleFont(13u));
-		txt.setFillColor(sf::Color(200, 215, 245));
 		int totalKeys = (def != nullptr) ? def->stageKeyCounts[0] : 8;
-		txt.setString("Inserted: " + to_string(levelMgr.getCurrentSubIndex()) + " / " + to_string(totalKeys) +
-			"\n" + selLine);
-		txt.setPosition(panelX + 14.0f, panelY + 76.0f);
-		window.draw(txt);
+		string infoStr = "Inserted: " + to_string(levelMgr.getCurrentSubIndex()) + " / " + to_string(totalKeys) +
+			"\n" + selLine;
+		GameFonts::drawGartuxText(window, infoStr, panelX + 14.0f, panelY + 76.0f,
+			GameFonts::scaleFont(13u), sf::Color(200, 215, 245), sf::Text::Regular, font);
 	}
 	else if (mode == LEVEL_MODE_BOSS_OS)
 	{
 		int nextKey = levelMgr.getBossNextExpectedNodeKey();
-		txt.setString("Target k: #" + to_string(levelMgr.getCurrentKMostValuable()) + " most valuable" +
+		string infoStr = "Target k: #" + to_string(levelMgr.getCurrentKMostValuable()) + " most valuable" +
 			"\nSmallest idx: " + to_string(levelMgr.getCurrentTargetSmallestIndex()) +
 			" of " + to_string(levelMgr.getBossTotalSize()) +
 			"\nNext node key: " + (nextKey != 0 ? to_string(nextKey) : "DONE") +
-			"\n" + selLine);
-		txt.setPosition(panelX + 14.0f, panelY + 40.0f);
-		window.draw(txt);
+			"\n" + selLine;
+		GameFonts::drawGartuxText(window, infoStr, panelX + 14.0f, panelY + 40.0f,
+			GameFonts::scaleFont(13u), sf::Color(210, 222, 248), sf::Text::Regular, font);
 	}
 	else if (mode == LEVEL_MODE_ENDLESS)
 	{
@@ -586,72 +1028,118 @@ void Renderer::drawOperationPanel(sf::RenderWindow& window,
 		barFill.setFillColor(sf::Color(rCol, gCol, 75, 240));
 		window.draw(barFill);
 
-		txt.setStyle(sf::Text::Bold);
-		txt.setCharacterSize(GameFonts::scaleFont(15u));
-		txt.setFillColor(sf::Color(255, 220, 85));
 		string opStr = levelMgr.isEndlessNextDelete() ? "DELETE " : "INSERT ";
-		txt.setString("Next: " + opStr + to_string(levelMgr.getEndlessNextKey()));
-		txt.setPosition(panelX + 14.0f, barY + 24.0f);
-		window.draw(txt);
+		GameFonts::drawGartuxText(window, "Next: " + opStr + to_string(levelMgr.getEndlessNextKey()),
+			panelX + 14.0f, barY + 24.0f, GameFonts::scaleFont(15u),
+			sf::Color(255, 220, 85), sf::Text::Bold, font);
 
-		txt.setStyle(sf::Text::Regular);
-		txt.setCharacterSize(GameFonts::scaleFont(12u));
-		txt.setFillColor(sf::Color(200, 215, 245));
-		txt.setString("Ops: " + to_string(levelMgr.getEndlessOpsCompleted()) +
+		string infoStr = "Ops: " + to_string(levelMgr.getEndlessOpsCompleted()) +
 			"  |  Time: " + to_string(static_cast<int>(levelMgr.getEndlessElapsedSeconds())) + "s" +
 			"\nAlarm: " + to_string(levelMgr.getScoreSystem().getAlarmSteps()) + " / " +
-			to_string(levelMgr.getScoreSystem().getAlarmCapacity()));
-		txt.setPosition(panelX + 14.0f, barY + 52.0f);
-		window.draw(txt);
+			to_string(levelMgr.getScoreSystem().getAlarmCapacity());
+		GameFonts::drawGartuxText(window, infoStr, panelX + 14.0f, barY + 52.0f,
+			GameFonts::scaleFont(12u), sf::Color(200, 215, 245), sf::Text::Regular, font);
+	}
+	else if (levelMgr.isHeapMode(mode))
+	{
+		const MaxHeap* heap = levelMgr.getHeap();
+		int hSize = heap ? heap->getHeapSize() : 0;
+		int sCount = heap ? heap->getSortedCount() : 0;
+		int swaps = heap ? heap->getSwapCount() : 0;
+		int comps = heap ? heap->getComparisonCount() : 0;
+		bool valid = heap && heap->isMaxHeap();
+		int selIdx = levelMgr.getHeapSelectedIndex();
+
+		string line1 = (mode == LEVEL_MODE_HEAP_BUILD || mode == LEVEL_MODE_HEAP_REPAIR)
+			? ("Stage: " + to_string(levelMgr.getCurrentStage() + 1) + " / " + to_string(levelMgr.getTotalStages()))
+			: ("Extracted: " + to_string(levelMgr.getHeapExtractedCount()) + " / " + to_string(levelMgr.getHeapTargetExtractions()));
+		string line2 = "Heap: " + to_string(hSize) + "  |  Sorted: " + to_string(sCount);
+		string line3 = string("MaxHeap: ") + (valid ? "VALID [OK]" : "VIOLATION [!]");
+		string line4 = (selIdx >= 0 && heap != nullptr && selIdx < heap->getTotalSize())
+			? ("Selected: [" + to_string(selIdx) + "] val=" + to_string(heap->getValueAt(selIdx)))
+			: ("Swaps: " + to_string(swaps) + " | Cmp: " + to_string(comps));
+
+		GameFonts::drawGartuxText(window, line1 + "\n" + line2 + "\n" + line3 + "\n" + line4,
+			panelX + 14.0f, panelY + 38.0f, GameFonts::scaleFont(12u),
+			valid ? sf::Color(150, 240, 195) : sf::Color(255, 200, 150), sf::Text::Regular, font);
 	}
 
-	// Draw shared vertical operation buttons using computePanelButtons()
+	// Draw shared vertical operation buttons — glassmorphic pill-rounded with GartuxGrid font
 	std::vector<PanelButtonRect> buttons = computePanelButtons(
 		levelMgr, font, selectedNodeId, panelX, panelY, panelW, panelH);
 
-	sf::RectangleShape btnRect;
+	const sf::Font* btnSmallFont = GameFonts::gartuxGridFont();
+	const sf::Font& btnFontRef = (btnSmallFont != nullptr) ? *btnSmallFont : infoFont;
 	sf::Text btnTxt;
-	btnTxt.setFont(infoFont);
+	btnTxt.setFont(btnFontRef);
 
 	for (size_t i = 0; i < buttons.size(); i++)
 	{
 		const PanelButtonRect& b = buttons[i];
 		bool hov = (b.enabled && hoveredActionId == b.actionId);
+		float r = b.h * 0.5f;
 
-		btnRect.setSize(sf::Vector2f(b.w, b.h));
-		btnRect.setPosition(b.x, b.y);
-
+		sf::Color fillL, fillR, outL, outR;
 		if (!b.enabled)
 		{
-			btnRect.setFillColor(sf::Color(60, 60, 60, 180));
-			btnRect.setOutlineThickness(1.2f);
-			btnRect.setOutlineColor(sf::Color(100, 100, 110, 140));
-			btnTxt.setFillColor(sf::Color(145, 145, 155, 190));
+			fillL = sf::Color(44, 48, 72, 128);
+			fillR = sf::Color(34, 38, 60, 142);
+			outL  = sf::Color(120, 130, 165, 95);
+			outR  = sf::Color(100, 110, 145, 95);
+			btnTxt.setFillColor(sf::Color(152, 160, 185, 175));
 		}
 		else
 		{
 			if (b.actionId == PANEL_ACT_BACK_TO_MAP)
 			{
-				btnRect.setFillColor(hov ? sf::Color(80, 95, 150, 240) : sf::Color(48, 56, 98, 225));
-				btnRect.setOutlineColor(hov ? sf::Color(255, 235, 250) : sf::Color(160, 180, 235, 195));
+				fillL = hov ? sf::Color(72, 90, 156, 205) : sf::Color(46, 58, 108, 162);
+				fillR = hov ? sf::Color(54, 70, 132, 215) : sf::Color(34, 44, 86, 178);
+				outL  = hov ? sf::Color(255, 232, 250, 245) : sf::Color(165, 185, 240, 195);
+				outR  = hov ? sf::Color(250, 156, 223, 240) : sf::Color(140, 165, 225, 175);
 			}
 			else
 			{
-				btnRect.setFillColor(hov ? sf::Color(180, 88, 200, 245) : sf::Color(130, 60, 155, 230));
-				btnRect.setOutlineColor(hov ? sf::Color(255, 240, 250) : sf::Color(235, 150, 220, 205));
+				fillL = hov ? sf::Color(178, 86, 204, 212) : sf::Color(135, 62, 158, 162);
+				fillR = hov ? sf::Color(235, 122, 222, 222) : sf::Color(198, 92, 190, 176);
+				outL  = hov ? sf::Color(245, 200, 90, 250) : sf::Color(250, 168, 228, 205);
+				outR  = hov ? sf::Color(255, 238, 250, 250) : sf::Color(225, 135, 218, 190);
 			}
-			btnRect.setOutlineThickness(hov ? 2.2f : 1.6f);
 			btnTxt.setFillColor(sf::Color::White);
 		}
-		window.draw(btnRect);
 
-		btnTxt.setCharacterSize(PANEL_BUTTON_FONT_SIZE);
-		btnTxt.setStyle(sf::Text::Bold);
-		btnTxt.setString(b.label);
-		sf::FloatRect tb = btnTxt.getLocalBounds();
-		btnTxt.setOrigin(tb.left + tb.width * 0.5f, tb.top + tb.height * 0.5f);
-		btnTxt.setPosition(b.x + b.w * 0.5f, b.y + b.h * 0.5f);
-		window.draw(btnTxt);
+		// Soft outer glow on hover
+		if (hov)
+		{
+			sf::Color glowCol = (b.actionId == PANEL_ACT_BACK_TO_MAP)
+				? sf::Color(170, 195, 255, 72)
+				: sf::Color(250, 156, 223, 82);
+			UIProcedural::buildRoundedRectangleOutline(opBtnGlowVA,
+				b.x - 4.0f, b.y - 4.0f, b.w + 8.0f, b.h + 8.0f, r + 4.0f, 5.0f,
+				glowCol, glowCol, 12);
+			window.draw(opBtnGlowVA);
+		}
+
+		// Frosted glass body
+		UIProcedural::buildRoundedRectangle(opBtnBodyVA, b.x, b.y, b.w, b.h, r, fillL, fillR, 12);
+		window.draw(opBtnBodyVA);
+
+		// Upper frosted glass specular sheen
+		float sheenH = b.h * 0.44f;
+		sf::Uint8 sheenA = b.enabled ? (hov ? 52u : 36u) : 16u;
+		UIProcedural::buildRoundedRectangle(opBtnSheenVA,
+			b.x + 2.0f, b.y + 1.5f, b.w - 4.0f, sheenH, sheenH * 0.5f,
+			sf::Color(255, 248, 255, sheenA), sf::Color(255, 248, 255, static_cast<sf::Uint8>(sheenA / 3u)), 10);
+		window.draw(opBtnSheenVA);
+
+		// Crisp glowing rounded border
+		UIProcedural::buildRoundedRectangleOutline(opBtnOutlineVA,
+			b.x, b.y, b.w, b.h, r, hov ? 2.2f : 1.5f, outL, outR, 12);
+		window.draw(opBtnOutlineVA);
+
+		sf::Color lblCol = b.enabled ? sf::Color::White : sf::Color(152, 160, 185, 175);
+		GameFonts::drawGartuxText(window, b.label,
+			b.x + b.w * 0.5f, b.y + b.h * 0.5f, PANEL_BUTTON_FONT_SIZE,
+			lblCol, sf::Text::Bold, infoFont, true, true);
 	}
 }
 
@@ -667,57 +1155,699 @@ void Renderer::drawNotImplemented(sf::RenderWindow& window,
 	float& outBtnW,
 	float& outBtnH)
 {
-	sf::RectangleShape bg(sf::Vector2f(winW, winH));
-	bg.setFillColor(sf::Color(10, 13, 28));
-	window.draw(bg);
+	if (!niBgInitialized)
+	{
+		VaultBackdrop::buildBlueprintGridTexture(niBlueprintTex);
+		VaultBackdrop::buildVignetteTexture(niVignetteTex);
+		niBlueprintSprite.setTexture(niBlueprintTex);
+		niVignetteSprite.setTexture(niVignetteTex);
+		niDiamond.setPointCount(4);
+		niBgInitialized = true;
+	}
 
-	float cardW = 760.0f;
-	float cardH = 360.0f;
+	float cardW = (winW - 80.0f < 780.0f) ? (winW - 80.0f) : 780.0f;
+	float cardH = 380.0f;
 	float cardX = (winW - cardW) * 0.5f;
 	float cardY = (winH - cardH) * 0.5f;
 
-	sf::RectangleShape card(sf::Vector2f(cardW, cardH));
-	card.setPosition(cardX, cardY);
-	card.setFillColor(sf::Color(24, 28, 52, 230));
-	card.setOutlineThickness(2.0f);
-	card.setOutlineColor(sf::Color(250, 156, 223, 180));
-	window.draw(card);
+	outBtnW = 280.0f;
+	outBtnH = 54.0f;
+	outBtnX = (winW - outBtnW) * 0.5f;
+	outBtnY = cardY + cardH - 94.0f;
 
-	const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
-	const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : font;
+	bool sizeChanged = (std::fabs(winW - niCachedW) > 1.0f || std::fabs(winH - niCachedH) > 1.0f);
+	bool contentChanged = (!niGeometryBuilt || sizeChanged || actId != niCachedActId || label != niCachedLabel);
+	bool hoverChanged = (backHovered != niCachedHover);
 
-	sf::Text header("ACT " + to_string(actId) + " - " + label, font, GameFonts::scaleFont(26u));
+	// Match the rest of the game's midnight-indigo / neon-pink / gold theme
+	sf::Color accent(140, 185, 250);
+	if (actId == ACT_2)      accent = sf::Color(245, 200, 90);
+	else if (actId == ACT_3) accent = sf::Color(75, 225, 135);
+	else if (actId == ACT_4) accent = sf::Color(250, 156, 223);
+
+	if (contentChanged)
+	{
+		VaultBackdrop::buildVerticalGradient(niBgGradVA, 0.0f, 0.0f, winW, winH);
+
+		sf::Vector2u vigSz = niVignetteTex.getSize();
+		if (vigSz.x > 0u && vigSz.y > 0u)
+		{
+			niVignetteSprite.setScale(winW / static_cast<float>(vigSz.x), winH / static_cast<float>(vigSz.y));
+			niVignetteSprite.setPosition(0.0f, 0.0f);
+		}
+
+		UIProcedural::buildRoundedRectangle(niCardShadowVA,
+			cardX + 4.0f, cardY + 10.0f, cardW, cardH, 26.0f,
+			sf::Color(3, 5, 12, 160), sf::Color(3, 5, 12, 160), 12);
+		UIProcedural::buildRoundedRectangle(niCardBodyVA,
+			cardX, cardY, cardW, cardH, 26.0f,
+			sf::Color(30, 35, 62, 225), sf::Color(22, 26, 48, 236), 12);
+		UIProcedural::buildRoundedRectangleOutline(niCardGlowVA,
+			cardX - 5.0f, cardY - 5.0f, cardW + 10.0f, cardH + 10.0f, 31.0f, 6.0f,
+			sf::Color(250, 156, 223, 45),
+			sf::Color(140, 66, 157, 36), 12);
+		UIProcedural::buildRoundedRectangleOutline(niCardOutlineVA,
+			cardX, cardY, cardW, cardH, 26.0f, 2.0f,
+			sf::Color(245, 200, 90, 200),
+			sf::Color(250, 156, 223, 200), 12);
+
+		niCardTopHighlight.setSize(sf::Vector2f(cardW - 52.0f, 1.0f));
+		niCardTopHighlight.setPosition(cardX + 26.0f, cardY + 2.0f);
+		niCardTopHighlight.setFillColor(sf::Color(250, 156, 223, 70));
+
+		float divY = cardY + 116.0f;
+		float divHalfW = 190.0f;
+		niDividerL.setSize(sf::Vector2f(divHalfW - 16.0f, 1.5f));
+		niDividerL.setPosition(winW * 0.5f - divHalfW, divY);
+		niDividerL.setFillColor(sf::Color(250, 156, 223, 155));
+
+		niDividerR.setSize(sf::Vector2f(divHalfW - 16.0f, 1.5f));
+		niDividerR.setPosition(winW * 0.5f + 16.0f, divY);
+		niDividerR.setFillColor(sf::Color(250, 156, 223, 155));
+
+		niDiamond.setPoint(0, sf::Vector2f(0.0f, -6.0f));
+		niDiamond.setPoint(1, sf::Vector2f(6.0f,  0.0f));
+		niDiamond.setPoint(2, sf::Vector2f(0.0f,  6.0f));
+		niDiamond.setPoint(3, sf::Vector2f(-6.0f, 0.0f));
+		niDiamond.setPosition(winW * 0.5f, divY + 0.75f);
+		niDiamond.setFillColor(sf::Color(245, 200, 90));
+		niDiamond.setOutlineThickness(1.0f);
+		niDiamond.setOutlineColor(sf::Color(250, 156, 223, 220));
+
+		const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
+		const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : font;
+		const sf::Font* gartuxFont = GameFonts::gartuxGridFont();
+		const sf::Font& btnFont = (gartuxFont != nullptr) ? *gartuxFont : body;
+
+		niHeaderText.setFont(font);
+		niHeaderText.setCharacterSize(GameFonts::scaleFont(25u));
+		niHeaderText.setStyle(sf::Text::Bold);
+		niHeaderText.setFillColor(sf::Color(250, 156, 223));
+		niHeaderText.setOutlineThickness(1.4f);
+		niHeaderText.setOutlineColor(sf::Color(85, 28, 92, 220));
+		string headerStr = label;
+		if (label.rfind("Act ", 0) != 0 && label.rfind("ACT ", 0) != 0)
+		{
+			headerStr = "ACT " + to_string(actId) + " - " + label;
+		}
+		niHeaderText.setString(headerStr);
+		sf::FloatRect hb = niHeaderText.getLocalBounds();
+		niHeaderText.setOrigin(hb.left + hb.width * 0.5f, hb.top);
+		niHeaderText.setPosition(winW * 0.5f, cardY + 52.0f);
+
+		niMsgText.setFont(body);
+		niMsgText.setCharacterSize(GameFonts::scaleFont(22u));
+		niMsgText.setStyle(sf::Text::Bold);
+		niMsgText.setFillColor(sf::Color(245, 200, 90));
+		niMsgText.setString("Not yet implemented");
+		sf::FloatRect mb = niMsgText.getLocalBounds();
+		niMsgText.setOrigin(mb.left + mb.width * 0.5f, mb.top);
+		niMsgText.setPosition(winW * 0.5f, cardY + 148.0f);
+
+		niSubText.setFont(body);
+		niSubText.setCharacterSize(GameFonts::scaleFont(14u));
+		niSubText.setStyle(sf::Text::Regular);
+		niSubText.setFillColor(sf::Color(200, 210, 238, 225));
+		niSubText.setString("This vault wing is sealed for now. Explore Act 3 (The AVL Wing) on the Campaign Map.");
+		sf::FloatRect sb = niSubText.getLocalBounds();
+		niSubText.setOrigin(sb.left + sb.width * 0.5f, sb.top);
+		niSubText.setPosition(winW * 0.5f, cardY + 206.0f);
+
+		niBtnText.setFont(btnFont);
+		niBtnText.setCharacterSize(GameFonts::scaleFont(16u));
+		niBtnText.setStyle(sf::Text::Bold);
+		niBtnText.setFillColor(sf::Color::White);
+		niBtnText.setString("Back to Map");
+		sf::FloatRect bb = niBtnText.getLocalBounds();
+		niBtnText.setOrigin(bb.left + bb.width * 0.5f, bb.top + bb.height * 0.5f);
+		niBtnText.setPosition(outBtnX + outBtnW * 0.5f, outBtnY + outBtnH * 0.5f);
+
+		niCachedW = winW;
+		niCachedH = winH;
+		niCachedActId = actId;
+		niCachedLabel = label;
+	}
+
+	if (contentChanged || hoverChanged)
+	{
+		float r = outBtnH * 0.5f;
+		sf::Color fillL = backHovered ? sf::Color(170, 85, 192, 245) : sf::Color(140, 66, 157, 225);
+		sf::Color fillR = backHovered ? sf::Color(235, 125, 222, 245) : sf::Color(211, 100, 197, 225);
+		sf::Color outCol = backHovered ? sf::Color(245, 200, 90, 255) : sf::Color(250, 156, 223, 210);
+		UIProcedural::buildRoundedRectangle(niBtnBodyVA, outBtnX, outBtnY, outBtnW, outBtnH, r, fillL, fillR, 12);
+		UIProcedural::buildRoundedRectangleOutline(niBtnOutlineVA, outBtnX, outBtnY, outBtnW, outBtnH, r,
+			backHovered ? 2.4f : 1.8f, outCol, outCol, 12);
+		if (backHovered)
+		{
+			UIProcedural::buildRoundedRectangleOutline(niBtnGlowVA,
+				outBtnX - 5.0f, outBtnY - 5.0f, outBtnW + 10.0f, outBtnH + 10.0f, r + 5.0f, 6.0f,
+				sf::Color(250, 156, 223, 85), sf::Color(245, 200, 90, 85), 12);
+		}
+		else
+		{
+			niBtnGlowVA.clear();
+		}
+		niCachedHover = backHovered;
+		niGeometryBuilt = true;
+	}
+
+	// Slow parallax drift on the faint 48px blueprint grid
+	float t = pulseClock.getElapsedTime().asSeconds();
+	float driftX = std::sin(t * 0.20f) * 8.0f;
+	float driftY = std::cos(t * 0.16f) * 6.0f;
+	int rectX = static_cast<int>(driftX);
+	int rectY = static_cast<int>(driftY);
+	niBlueprintSprite.setTextureRect(sf::IntRect(rectX, rectY, static_cast<int>(winW) + 32, static_cast<int>(winH) + 32));
+	niBlueprintSprite.setPosition(-16.0f - (driftX - static_cast<float>(rectX)),
+		-16.0f - (driftY - static_cast<float>(rectY)));
+
+	window.draw(niBgGradVA);
+	window.draw(niBlueprintSprite);
+	window.draw(niVignetteSprite);
+
+	window.draw(niCardShadowVA);
+	window.draw(niCardGlowVA);
+	window.draw(niCardBodyVA);
+	window.draw(niCardOutlineVA);
+	window.draw(niCardTopHighlight);
+
+	window.draw(niDividerL);
+	window.draw(niDividerR);
+	window.draw(niDiamond);
+
+	window.draw(niHeaderText);
+	window.draw(niMsgText);
+	GameFonts::drawGartuxText(window, niSubText.getString().toAnsiString(),
+		niSubText.getPosition().x, niSubText.getPosition().y,
+		niSubText.getCharacterSize(), niSubText.getFillColor(),
+		niSubText.getStyle(), font, true, false);
+
+	if (niBtnGlowVA.getVertexCount() > 0) window.draw(niBtnGlowVA);
+	window.draw(niBtnBodyVA);
+	window.draw(niBtnOutlineVA);
+	window.draw(niBtnText);
+}
+
+// ---------------------------------------------------------------------------
+// Act 4: Synchronised Heap Tree View + Array View Renderer
+// ---------------------------------------------------------------------------
+void Renderer::drawHeap(sf::RenderWindow& window,
+	const sf::Font& font,
+	const HeapLayoutEngine& layout,
+	const HeapAnimationController& animator,
+	int selectedIndex,
+	int hoveredIndex,
+	int recommendedIndex)
+{
+	initTreeNodeStyle();
+
+	const sf::Font* subFontPtr = GameFonts::manlineSlabsFont();
+	const sf::Font& subFont = (subFontPtr != nullptr) ? *subFontPtr : font;
+
+	int treeCount = layout.getTreeNodeCount();
+	int arrayCount = layout.getArrayCellCount();
+	int activeHeapSize = layout.getActiveHeapSize();
+
+	if (arrayCount <= 0)
+	{
+		GameFonts::drawGartuxText(window, "Empty Heap -- Insert values or click Random to begin.",
+			640.0f, 340.0f, GameFonts::scaleFont(16u), sf::Color(180, 195, 230),
+			sf::Text::Regular, font, true, true);
+		return;
+	}
+
+	float t = pulseClock.getElapsedTime().asSeconds();
+	float pulse = 0.5f + 0.5f * std::sin(t * 4.2f);
+
+	int swapA = animator.getActiveSwapA();
+	int swapB = animator.getActiveSwapB();
+	float swapT = animator.getSwapTween01();
+	bool animatingSwap = animator.isAnimating() && swapA >= 0 && swapB >= 0 && swapA != swapB;
+	int cmpA = animator.getActiveCompareA();
+	int cmpB = animator.getActiveCompareB();
+	int heapifyIdx = animator.getActiveHeapifyIndex();
+	int extractIdx = animator.getActiveExtractIndex();
+	int markSortedIdx = animator.getActiveMarkSortedIndex();
+
+	// ---- PASS 1: Heap Tree Edges ----
+	for (int i = 1; i < treeCount; i++)
+	{
+		const HeapNodeVisualLayout* child = layout.getTreeNodeAt(i);
+		if (child == nullptr || child->parentIdx < 0) continue;
+		const HeapNodeVisualLayout* parent = layout.getTreeNodeAt(child->parentIdx);
+		if (parent == nullptr) continue;
+
+		bool edgeViolates = (parent->value < child->value);
+		bool edgeSwapping = (animatingSwap &&
+			((swapA == parent->index && swapB == child->index) ||
+			 (swapB == parent->index && swapA == child->index)));
+		bool edgeComparing = ((cmpA == parent->index && cmpB == child->index) ||
+			(cmpB == parent->index && cmpA == child->index));
+
+		sf::Color edgeCol(145, 165, 220, 185);
+		float thickness = 3.0f;
+		if (edgeSwapping)
+		{
+			edgeCol = sf::Color(255, 215, 75, 245);
+			thickness = 4.6f;
+		}
+		else if (edgeComparing)
+		{
+			edgeCol = sf::Color(90, 215, 255, 240);
+			thickness = 4.0f;
+		}
+		else if (edgeViolates)
+		{
+			edgeCol = sf::Color(250, 75, 90, 235);
+			thickness = 4.0f;
+		}
+
+		drawEdgeLine(window, parent->x, parent->y, child->x, child->y, thickness, edgeCol);
+	}
+
+	// ---- PASS 2: Heap Tree Nodes ----
+	for (int i = 0; i < treeCount; i++)
+	{
+		const HeapNodeVisualLayout* node = layout.getTreeNodeAt(i);
+		if (node == nullptr) continue;
+
+		float cx = node->x;
+		float cy = node->y;
+
+		// Synchronised animated swap interpolation in Tree View
+		if (animatingSwap && (i == swapA || i == swapB))
+		{
+			int otherIdx = (i == swapA) ? swapB : swapA;
+			const HeapNodeVisualLayout* otherTree = layout.getTreeNodeAt(otherIdx);
+			if (otherTree != nullptr)
+			{
+				cx = node->x + (otherTree->x - node->x) * swapT;
+				cy = node->y + (otherTree->y - node->y) * swapT;
+				float arc = std::sin(swapT * 3.14159265f) * 18.0f * ((i == swapA) ? -1.0f : 1.0f);
+				cy += arc;
+			}
+		}
+
+		float r = node->radius;
+		bool isSelected = (selectedIndex == i);
+		bool isHovered = (hoveredIndex == i);
+		bool isRecommended = (recommendedIndex == i);
+		bool isSwapping = (animatingSwap && (i == swapA || i == swapB));
+		bool isComparing = (i == cmpA || i == cmpB);
+		bool isHeapify = (i == heapifyIdx);
+		bool isExtract = (i == extractIdx);
+
+		int discIdx = 0; // emerald (valid active heap node)
+		sf::Color auraCol(75, 225, 135);
+		sf::Color outlineCol(135, 248, 185, 230);
+
+		if (isSwapping || isExtract)
+		{
+			discIdx = 1; // gold/amber
+			auraCol = sf::Color(255, 212, 72);
+			outlineCol = sf::Color(255, 235, 130, 250);
+		}
+		else if (isComparing || isHeapify || isSelected)
+		{
+			discIdx = 3; // bright cyan/blue
+			auraCol = sf::Color(90, 215, 255);
+			outlineCol = sf::Color(150, 238, 255, 250);
+		}
+		else if (node->isViolation)
+		{
+			discIdx = 2; // crimson violation
+			auraCol = sf::Color(250, 75, 90);
+			outlineCol = sf::Color(255, 135, 145, 250);
+		}
+		else if (node->isRoot)
+		{
+			discIdx = 1; // gold root MAX
+			auraCol = sf::Color(245, 200, 65);
+			outlineCol = sf::Color(255, 232, 140, 245);
+		}
+
+		// Radial aura
+		float auraRadius = r * (isSelected || isSwapping || node->isRoot ? (2.35f + 0.16f * pulse) : 1.95f);
+		treeGlowSprite.setPosition(cx, cy);
+		treeGlowSprite.setScale(auraRadius / 128.0f, auraRadius / 128.0f);
+		treeGlowSprite.setColor(sf::Color(auraCol.r, auraCol.g, auraCol.b,
+			static_cast<sf::Uint8>(isSelected || isSwapping ? 150 : 92)));
+		window.draw(treeGlowSprite);
+
+		// Drop shadow
+		glowCircle.setRadius(r * 1.03f);
+		glowCircle.setOrigin(r * 1.03f, r * 1.03f);
+		glowCircle.setPosition(cx + 4.0f, cy + 5.0f);
+		glowCircle.setFillColor(sf::Color(5, 8, 20, 110));
+		glowCircle.setOutlineThickness(0.0f);
+		window.draw(glowCircle);
+
+		// Glossy disc
+		treeDiscSprite.setTexture(treeDiscTex[discIdx], false);
+		treeDiscSprite.setPosition(cx, cy);
+		float discScale = r / 64.0f;
+		treeDiscSprite.setScale(discScale, discScale);
+		window.draw(treeDiscSprite);
+
+		// Crisp outline
+		nodeCircle.setRadius(r);
+		nodeCircle.setOrigin(r, r);
+		nodeCircle.setPosition(cx, cy);
+		nodeCircle.setFillColor(sf::Color::Transparent);
+		nodeCircle.setOutlineThickness(isSelected || isHovered || isSwapping ? 3.5f : (node->isRoot ? 3.0f : 2.0f));
+		nodeCircle.setOutlineColor(isHovered ? sf::Color(255, 245, 210, 255) : outlineCol);
+		window.draw(nodeCircle);
+
+		// Recommended / root outer animated ring
+		if (isRecommended || isSelected || isSwapping)
+		{
+			sf::Color ringCol = isSelected ? sf::Color(110, 235, 255, 235)
+				: (isSwapping ? sf::Color(255, 215, 70, 245) : sf::Color(255, 195, 75, 215));
+			float ringR = r + 6.5f + 2.0f * pulse;
+			drawCurvyGlowArc(window, cx, cy, ringR, t * 1.8f, 1.8f, 2.8f, ringCol);
+			drawCurvyGlowArc(window, cx, cy, ringR, t * 1.8f + 3.14159f, 1.8f, 2.8f, ringCol);
+		}
+
+		// Node value
+		unsigned int valFontSz = (r < 20.0f) ? GameFonts::scaleFont(11u) : GameFonts::scaleFont(14u);
+		sf::Text valTxt(to_string(node->value), subFont, valFontSz);
+		valTxt.setStyle(sf::Text::Bold);
+		valTxt.setFillColor(sf::Color::White);
+		sf::FloatRect vb = valTxt.getLocalBounds();
+		valTxt.setOrigin(vb.left + vb.width * 0.5f, vb.top + vb.height * 0.5f);
+		valTxt.setPosition(cx, cy - 1.5f);
+		window.draw(valTxt);
+
+		// Accessibility badges above node & array index below node (when not overcrowded)
+		if (treeCount <= 48)
+		{
+			string topTag = "";
+			sf::Color tagBg(28, 38, 68, 220);
+			sf::Color tagBorder(130, 220, 180, 220);
+			sf::Color tagFg(230, 250, 240);
+
+			if (isSelected)
+			{
+				topTag = "SEL";
+				tagBg = sf::Color(22, 65, 98, 235);
+				tagBorder = sf::Color(100, 225, 255, 245);
+				tagFg = sf::Color(220, 250, 255);
+			}
+			else if (node->isViolation)
+			{
+				topTag = "!";
+				tagBg = sf::Color(108, 22, 34, 238);
+				tagBorder = sf::Color(255, 105, 115, 250);
+				tagFg = sf::Color(255, 235, 235);
+			}
+			else if (node->isRoot)
+			{
+				topTag = "MAX";
+				tagBg = sf::Color(92, 68, 16, 238);
+				tagBorder = sf::Color(255, 215, 75, 250);
+				tagFg = sf::Color(255, 244, 195);
+			}
+
+			if (!topTag.empty())
+			{
+				unsigned int tagSz = GameFonts::scaleFont(10u);
+				sf::Vector2f tb = GameFonts::measureGartuxText(topTag, tagSz, sf::Text::Bold, font);
+				float bw = tb.x + 14.0f;
+				float bh = 20.0f;
+				float bx = cx - bw * 0.5f;
+				float by = cy - r - bh - 5.0f;
+
+				UIProcedural::buildRoundedRectangle(badgeBodyVA, bx, by, bw, bh, bh * 0.5f, tagBg, tagBg, 8);
+				UIProcedural::buildRoundedRectangleOutline(badgeOutlineVA, bx, by, bw, bh, bh * 0.5f, 1.5f, tagBorder, tagBorder, 8);
+				window.draw(badgeBodyVA);
+				window.draw(badgeOutlineVA);
+
+				GameFonts::drawGartuxText(window, topTag, cx, by + bh * 0.5f, tagSz,
+					tagFg, sf::Text::Bold, font, true, true);
+			}
+
+			// Index label below tree node: [0], [1], ...
+			sf::Text idxTxt("[" + to_string(i) + "]", subFont, GameFonts::scaleFont(10u));
+			idxTxt.setFillColor(sf::Color(185, 205, 240, 225));
+			sf::FloatRect ib = idxTxt.getLocalBounds();
+			idxTxt.setOrigin(ib.left + ib.width * 0.5f, ib.top);
+			idxTxt.setPosition(cx, cy + r + 4.0f);
+			window.draw(idxTxt);
+		}
+	}
+
+	// If active heap is empty because Heap Sort completed, show completion header above Array View
+	if (treeCount == 0 && arrayCount > 0)
+	{
+		const HeapArrayCellLayout* firstCell = layout.getArrayCellAt(0);
+		const HeapArrayCellLayout* lastCell = layout.getArrayCellAt(arrayCount - 1);
+		float midX = (firstCell && lastCell) ? ((firstCell->x + lastCell->x + lastCell->w) * 0.5f) : 640.0f;
+		float msgY = layout.getArrayTopY() - 78.0f;
+
+		sf::Text doneBanner("HEAP SORT COMPLETE - ALL TREASURES SORTED ASCENDING!", font, GameFonts::scaleFont(18u));
+		doneBanner.setStyle(sf::Text::Bold);
+		doneBanner.setFillColor(sf::Color(255, 220, 88));
+		sf::FloatRect db = doneBanner.getLocalBounds();
+		doneBanner.setOrigin(db.left + db.width * 0.5f, db.top + db.height * 0.5f);
+		doneBanner.setPosition(midX, msgY);
+		window.draw(doneBanner);
+	}
+
+	// ---- PASS 3: Synchronised Array View Region Headers (Accessibility Rule) ----
+	if (arrayCount <= 20)
+	{
+		if (activeHeapSize > 0)
+		{
+			const HeapArrayCellLayout* a0 = layout.getArrayCellAt(0);
+			const HeapArrayCellLayout* aLast = layout.getArrayCellAt(activeHeapSize - 1);
+			if (a0 != nullptr && aLast != nullptr)
+			{
+				float x1 = a0->x;
+				float x2 = aLast->x + aLast->w;
+				float yBracket = a0->y - 12.0f;
+
+				sf::RectangleShape bar(sf::Vector2f(x2 - x1, 2.5f));
+				bar.setPosition(x1, yBracket);
+				bar.setFillColor(sf::Color(95, 230, 155, 220));
+				window.draw(bar);
+
+				sf::Text hdr("ACTIVE HEAP [0.." + to_string(activeHeapSize - 1) + "]  (Size: " + to_string(activeHeapSize) + ")",
+					subFont, GameFonts::scaleFont(11u));
+				hdr.setStyle(sf::Text::Bold);
+				hdr.setFillColor(sf::Color(120, 240, 175));
+				sf::FloatRect hb = hdr.getLocalBounds();
+				hdr.setOrigin(hb.left + hb.width * 0.5f, hb.top + hb.height);
+				hdr.setPosition((x1 + x2) * 0.5f, yBracket - 5.0f);
+				window.draw(hdr);
+			}
+		}
+
+		if (activeHeapSize < arrayCount)
+		{
+			const HeapArrayCellLayout* s0 = layout.getArrayCellAt(activeHeapSize);
+			const HeapArrayCellLayout* sLast = layout.getArrayCellAt(arrayCount - 1);
+			if (s0 != nullptr && sLast != nullptr)
+			{
+				float x1 = s0->x;
+				float x2 = sLast->x + sLast->w;
+				float yBracket = s0->y - 12.0f;
+
+				sf::RectangleShape bar(sf::Vector2f(x2 - x1, 2.5f));
+				bar.setPosition(x1, yBracket);
+				bar.setFillColor(sf::Color(250, 200, 75, 235));
+				window.draw(bar);
+
+				int sortedCnt = arrayCount - activeHeapSize;
+				sf::Text hdr("SORTED REGION [" + to_string(activeHeapSize) + ".." + to_string(arrayCount - 1) +
+					"]  (" + to_string(sortedCnt) + ")", subFont, GameFonts::scaleFont(11u));
+				hdr.setStyle(sf::Text::Bold);
+				hdr.setFillColor(sf::Color(255, 220, 105));
+				sf::FloatRect hb = hdr.getLocalBounds();
+				hdr.setOrigin(hb.left + hb.width * 0.5f, hb.top + hb.height);
+				hdr.setPosition((x1 + x2) * 0.5f, yBracket - 5.0f);
+				window.draw(hdr);
+			}
+		}
+	}
+
+	// ---- PASS 4: Synchronised Array Cells ----
+	for (int i = 0; i < arrayCount; i++)
+	{
+		const HeapArrayCellLayout* cell = layout.getArrayCellAt(i);
+		if (cell == nullptr) continue;
+
+		float x = cell->x;
+		float y = cell->y;
+
+		// Synchronised animated swap interpolation in Array View!
+		if (animatingSwap && (i == swapA || i == swapB))
+		{
+			int otherIdx = (i == swapA) ? swapB : swapA;
+			const HeapArrayCellLayout* otherCell = layout.getArrayCellAt(otherIdx);
+			if (otherCell != nullptr)
+			{
+				x = cell->x + (otherCell->x - cell->x) * swapT;
+				y = cell->y + (otherCell->y - cell->y) * swapT;
+				float hop = std::sin(swapT * 3.14159265f) * 16.0f * ((i == swapA) ? -1.0f : 1.0f);
+				y += hop;
+			}
+		}
+
+		bool isSelected = (selectedIndex == i);
+		bool isHovered = (hoveredIndex == i);
+		bool isSwapping = (animatingSwap && (i == swapA || i == swapB));
+		bool isComparing = (i == cmpA || i == cmpB);
+		bool isJustSorted = (i == markSortedIdx);
+
+		sf::Color fillCol(22, 42, 66, 225);
+		sf::Color borderCol(90, 210, 155, 215);
+		float borderThick = 2.0f;
+
+		if (cell->isSorted)
+		{
+			fillCol = isJustSorted ? sf::Color(92, 68, 22, 240) : sf::Color(54, 42, 22, 225);
+			borderCol = sf::Color(250, 200, 75, 240);
+			borderThick = isJustSorted ? 3.2f : 2.2f;
+		}
+		else if (isSwapping)
+		{
+			fillCol = sf::Color(98, 72, 20, 240);
+			borderCol = sf::Color(255, 225, 95, 255);
+			borderThick = 3.2f;
+		}
+		else if (isSelected || isComparing)
+		{
+			fillCol = sf::Color(22, 64, 98, 238);
+			borderCol = sf::Color(100, 225, 255, 250);
+			borderThick = 3.0f;
+		}
+		else if (cell->isViolation)
+		{
+			fillCol = sf::Color(92, 24, 38, 235);
+			borderCol = sf::Color(255, 95, 105, 245);
+			borderThick = 2.8f;
+		}
+		else if (cell->isRoot)
+		{
+			fillCol = sf::Color(72, 56, 20, 235);
+			borderCol = sf::Color(255, 215, 80, 245);
+			borderThick = 2.6f;
+		}
+
+		if (isHovered)
+		{
+			borderCol = sf::Color(255, 248, 220, 255);
+			borderThick = 3.2f;
+		}
+
+		sf::RectangleShape box(sf::Vector2f(cell->w, cell->h));
+		box.setPosition(x, y);
+		box.setFillColor(fillCol);
+		box.setOutlineThickness(borderThick);
+		box.setOutlineColor(borderCol);
+		window.draw(box);
+
+		// Subtle inner double-border for sorted region cells (accessibility shape distinction)
+		if (cell->isSorted)
+		{
+			sf::RectangleShape inner(sf::Vector2f(cell->w - 6.0f, cell->h - 6.0f));
+			inner.setPosition(x + 3.0f, y + 3.0f);
+			inner.setFillColor(sf::Color::Transparent);
+			inner.setOutlineThickness(1.0f);
+			inner.setOutlineColor(sf::Color(255, 225, 120, 120));
+			window.draw(inner);
+		}
+
+		// Cell value
+		sf::Text valTxt(to_string(cell->value), subFont, GameFonts::scaleFont(14u));
+		valTxt.setStyle(sf::Text::Bold);
+		valTxt.setFillColor(cell->isSorted ? sf::Color(255, 238, 175) : sf::Color::White);
+		sf::FloatRect vb = valTxt.getLocalBounds();
+		valTxt.setOrigin(vb.left + vb.width * 0.5f, vb.top + vb.height * 0.5f);
+		valTxt.setPosition(x + cell->w * 0.5f, y + cell->h * 0.45f);
+		window.draw(valTxt);
+
+		// Tiny corner status tag inside cell (MAX / ! / OK / SRT)
+		string cellTag = cell->isSorted ? "SRT" : (cell->isViolation ? "!" : (cell->isRoot ? "MAX" : ""));
+		if (!cellTag.empty())
+		{
+			GameFonts::drawGartuxText(window, cellTag,
+				x + cell->w * 0.5f, y + cell->h - 9.0f, GameFonts::scaleFont(8u),
+				cell->isViolation ? sf::Color(255, 145, 150) : sf::Color(255, 225, 120),
+				sf::Text::Bold, font, true, true);
+		}
+
+		// Fixed array slot index below cell (anchored at slot position cell->x, cell->y)
+		sf::Text idxTxt("[" + to_string(i) + "]", subFont, GameFonts::scaleFont(10u));
+		idxTxt.setFillColor(cell->isSorted ? sf::Color(245, 205, 100, 220) : sf::Color(175, 198, 238, 220));
+		sf::FloatRect ib = idxTxt.getLocalBounds();
+		idxTxt.setOrigin(ib.left + ib.width * 0.5f, ib.top);
+		idxTxt.setPosition(cell->x + cell->w * 0.5f, cell->y + cell->h + 5.0f);
+		window.draw(idxTxt);
+	}
+}
+
+void Renderer::drawHeapHoverTooltip(sf::RenderWindow& window,
+	const sf::Font& font,
+	const HeapLayoutEngine& layout,
+	int hoveredIndex,
+	sf::Vector2f screenMousePos,
+	sf::Vector2f windowSize)
+{
+	if (hoveredIndex < 0 || hoveredIndex >= layout.getArrayCellCount())
+	{
+		return;
+	}
+	const HeapArrayCellLayout* cell = layout.getArrayCellAt(hoveredIndex);
+	if (cell == nullptr) return;
+
+	const sf::Font* subFontPtr = GameFonts::manlineSlabsFont();
+	const sf::Font& subFont = (subFontPtr != nullptr) ? *subFontPtr : font;
+
+	float boxW = 310.0f;
+	float boxH = 148.0f;
+	float bx = screenMousePos.x + 18.0f;
+	float by = screenMousePos.y + 18.0f;
+	if (bx + boxW > windowSize.x - 10.0f) bx = screenMousePos.x - boxW - 14.0f;
+	if (by + boxH > windowSize.y - 10.0f) by = screenMousePos.y - boxH - 14.0f;
+	if (bx < 8.0f) bx = 8.0f;
+	if (by < 8.0f) by = 8.0f;
+
+	tooltipRect.setSize(sf::Vector2f(boxW, boxH));
+	tooltipRect.setPosition(bx, by);
+	tooltipRect.setFillColor(sf::Color(16, 20, 42, 242));
+	tooltipRect.setOutlineThickness(1.8f);
+	tooltipRect.setOutlineColor(cell->isViolation ? sf::Color(255, 95, 105)
+		: (cell->isSorted ? sf::Color(250, 205, 85) : sf::Color(110, 225, 195)));
+	window.draw(tooltipRect);
+
+	int activeSz = layout.getActiveHeapSize();
+	int pIdx = (hoveredIndex > 0) ? ((hoveredIndex - 1) / 2) : -1;
+	int lIdx = 2 * hoveredIndex + 1;
+	int rIdx = 2 * hoveredIndex + 2;
+
+	string parentStr = (cell->inActiveHeap && pIdx >= 0 && pIdx < activeSz)
+		? ("[" + to_string(pIdx) + "]=" + to_string(layout.getArrayCellAt(pIdx)->value)) : "none";
+	string leftStr = (cell->inActiveHeap && lIdx < activeSz)
+		? ("[" + to_string(lIdx) + "]=" + to_string(layout.getArrayCellAt(lIdx)->value)) : "none";
+	string rightStr = (cell->inActiveHeap && rIdx < activeSz)
+		? ("[" + to_string(rIdx) + "]=" + to_string(layout.getArrayCellAt(rIdx)->value)) : "none";
+	string statusStr = cell->isSorted ? "SORTED REGION (Locked)"
+		: (cell->isViolation ? "VIOLATION [!] (Parent < Child)"
+			: (cell->isRoot ? "ROOT MAXIMUM [MAX]" : "ACTIVE HEAP [OK]"));
+
+	sf::Text header("SLOT [" + to_string(hoveredIndex) + "]  |  VALUE: " + to_string(cell->value),
+		subFont, GameFonts::scaleFont(13u));
 	header.setStyle(sf::Text::Bold);
-	header.setFillColor(sf::Color(250, 156, 223));
-	sf::FloatRect hb = header.getLocalBounds();
-	header.setOrigin(hb.left + hb.width * 0.5f, hb.top);
-	header.setPosition(winW * 0.5f, cardY + 62.0f);
+	header.setFillColor(sf::Color(255, 225, 115));
+	header.setPosition(bx + 12.0f, by + 10.0f);
 	window.draw(header);
 
-	sf::Text msg("Not yet implemented", body, GameFonts::scaleFont(22u));
-	msg.setFillColor(sf::Color(245, 200, 90));
-	sf::FloatRect mb = msg.getLocalBounds();
-	msg.setOrigin(mb.left + mb.width * 0.5f, mb.top);
-	msg.setPosition(winW * 0.5f, cardY + 148.0f);
-	window.draw(msg);
-
-	outBtnW = 280.0f;
-	outBtnH = 56.0f;
-	outBtnX = (winW - outBtnW) * 0.5f;
-	outBtnY = cardY + cardH - 102.0f;
-
-	sf::RectangleShape btn(sf::Vector2f(outBtnW, outBtnH));
-	btn.setPosition(outBtnX, outBtnY);
-	btn.setFillColor(backHovered ? sf::Color(175, 85, 195, 245) : sf::Color(135, 62, 155, 225));
-	btn.setOutlineThickness(2.0f);
-	btn.setOutlineColor(backHovered ? sf::Color::White : sf::Color(250, 156, 223, 200));
-	window.draw(btn);
-
-	sf::Text btnText("Back to Map", body, GameFonts::scaleFont(16u));
-	btnText.setStyle(sf::Text::Bold);
-	btnText.setFillColor(sf::Color::White);
-	sf::FloatRect bb = btnText.getLocalBounds();
-	btnText.setOrigin(bb.left + bb.width * 0.5f, bb.top + bb.height * 0.5f);
-	btnText.setPosition(outBtnX + outBtnW * 0.5f, outBtnY + outBtnH * 0.5f);
-	window.draw(btnText);
+	string bodyStr =
+		"Status: " + statusStr + "\n" +
+		"Parent: " + parentStr + "\n" +
+		"Left: " + leftStr + "   Right: " + rightStr + "\n" +
+		"Region: " + string(cell->inActiveHeap ? "Active Heap" : "Sorted Suffix");
+	GameFonts::drawGartuxText(window, bodyStr, bx + 12.0f, by + 40.0f,
+		GameFonts::scaleFont(11u), sf::Color(215, 228, 250), sf::Text::Regular, font);
 }

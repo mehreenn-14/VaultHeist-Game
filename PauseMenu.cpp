@@ -252,6 +252,8 @@ bool PauseMenu::loadFont(const std::string& fontPath) {
 
     const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
     const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
+    const sf::Font* gartuxFont = GameFonts::gartuxGridFont();
+    const sf::Font& uiFont = (gartuxFont != nullptr) ? *gartuxFont : body;
 
     // Title
     m_titleText = new sf::Text("PAUSED", m_font, GameFonts::scaleFont(36));
@@ -259,7 +261,7 @@ bool PauseMenu::loadFont(const std::string& fontPath) {
     m_titleText->setStyle(sf::Text::Bold);
 
     // Hint
-    m_hintText = new sf::Text("ESC to resume", body, GameFonts::scaleFont(12));
+    m_hintText = new sf::Text("ESC to resume", uiFont, GameFonts::scaleFont(12));
     m_hintText->setFillColor(sf::Color(160, 180, 225, 200));
 
     // Button labels
@@ -270,7 +272,7 @@ bool PauseMenu::loadFont(const std::string& fontPath) {
         sf::Color(250, 156, 223, 255)
     };
     for (int i = 0; i < BTN_COUNT; ++i) {
-        m_btnText[i] = new sf::Text(labels[i], body, GameFonts::scaleFont(15));
+        m_btnText[i] = new sf::Text(labels[i], uiFont, GameFonts::scaleFont(15));
         m_btnText[i]->setFillColor(btnColors[i]);
         m_btnText[i]->setStyle(sf::Text::Bold);
     }

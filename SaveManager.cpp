@@ -54,6 +54,45 @@ bool SaveManager::restoreSnapshot(AVLTree& tree, const char* buffer)
 	return tree.restoreFromBuffer(buffer);
 }
 
+bool SaveManager::saveHeap(const char* fileName, MaxHeap& heap)
+{
+	fstream file;
+	file.open(fileName, ios::out | ios::trunc);
+	if (!file.is_open())
+	{
+		return false;
+	}
+
+	heap.writeHeap(file);
+	bool saved = file.good();
+	file.close();
+	return saved;
+}
+
+bool SaveManager::loadHeap(const char* fileName, MaxHeap& heap)
+{
+	fstream file;
+	file.open(fileName, ios::in);
+	if (!file.is_open())
+	{
+		return false;
+	}
+
+	bool loaded = heap.readHeap(file);
+	file.close();
+	return loaded;
+}
+
+bool SaveManager::captureHeapSnapshot(MaxHeap& heap, char* buffer, int capacity, int& length)
+{
+	return heap.serializeToBuffer(buffer, capacity, length);
+}
+
+bool SaveManager::restoreHeapSnapshot(MaxHeap& heap, const char* buffer)
+{
+	return heap.restoreFromBuffer(buffer);
+}
+
 bool SaveManager::saveGame(const char* fileName, const GameSaveData& data, AVLTree& endlessTree)
 {
 	fstream file;
@@ -63,7 +102,7 @@ bool SaveManager::saveGame(const char* fileName, const GameSaveData& data, AVLTr
 		return false;
 	}
 
-	file << "VAULT_SAVE_V1" << endl;
+	file << "VAULT_SAVE_V2" << endl;
 	file << data.unlockedLevels << " " << data.randomSeed << " " << data.endlessBestScore << endl;
 	for (int i = 0; i < MAX_CAMPAIGN_LEVELS; i++)
 	{
@@ -93,11 +132,13 @@ bool SaveManager::loadGame(const char* fileName, GameSaveData& data, AVLTree& en
 	}
 
 	string header;
-	if (!(file >> header) || header != "VAULT_SAVE_V1")
+	if (!(file >> header) || (header != "VAULT_SAVE_V1" && header != "VAULT_SAVE_V2"))
 	{
 		file.close();
 		return false;
 	}
+
+	int slotCount = (header == "VAULT_SAVE_V1") ? 20 : MAX_CAMPAIGN_LEVELS;
 
 	GameSaveData parsed;
 	if (!(file >> parsed.unlockedLevels >> parsed.randomSeed >> parsed.endlessBestScore))
@@ -111,7 +152,7 @@ bool SaveManager::loadGame(const char* fileName, GameSaveData& data, AVLTree& en
 		return false;
 	}
 
-	for (int i = 0; i < MAX_CAMPAIGN_LEVELS; i++)
+	for (int i = 0; i < slotCount; i++)
 	{
 		if (!(file >> parsed.stars[i]) || parsed.stars[i] < 0 || parsed.stars[i] > 3)
 		{
@@ -119,7 +160,7 @@ bool SaveManager::loadGame(const char* fileName, GameSaveData& data, AVLTree& en
 			return false;
 		}
 	}
-	for (int i = 0; i < MAX_CAMPAIGN_LEVELS; i++)
+	for (int i = 0; i < slotCount; i++)
 	{
 		if (!(file >> parsed.bestScores[i]) || parsed.bestScores[i] < 0)
 		{

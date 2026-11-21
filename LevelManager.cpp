@@ -108,7 +108,18 @@ LevelManager::LevelManager()
 	currentLevelIndex = 0;
 	activeTree = new AVLTree();
 	scratchTree = new AVLTree();
+	activeHeap = new MaxHeap();
+	scratchHeap = new MaxHeap();
 	undoCount = 0;
+	for (int i = 0; i < MAX_UNDO_HISTORY; i++)
+	{
+		undoHeapExtractedCount[i] = 0;
+	}
+
+	heapSelectedIndex = -1;
+	heapExtractedCount = 0;
+	heapTargetExtractions = 0;
+	heapSortCompletedBadge = false;
 
 	currentStage = 0;
 	currentSubIndex = 0;
@@ -160,9 +171,13 @@ LevelManager::LevelManager()
 	onTreeMutated = nullptr;
 	callbackUserData = nullptr;
 
-	if (!loadLevelFile("levels_act3.json"))
+	if (!loadLevelFile("levels_act3.json", false))
 	{
 		loadDefaultLevels();
+	}
+	if (!loadLevelFile("levels_act4.json", true))
+	{
+		loadDefaultAct4Levels();
 	}
 	scoreSystem.loadLeaderboard("leaderboard.dat");
 }
@@ -194,9 +209,11 @@ LevelManager::~LevelManager()
 {
 	delete activeTree;
 	delete scratchTree;
+	delete activeHeap;
+	delete scratchHeap;
 }
 
-bool LevelManager::loadLevelFile(const char* fileName)
+bool LevelManager::loadLevelFile(const char* fileName, bool append)
 {
 	fstream file;
 	file.open(fileName, ios::in);
@@ -214,7 +231,11 @@ bool LevelManager::loadLevelFile(const char* fileName)
 	}
 	file.close();
 
-	levelCount = 0;
+	if (!append)
+	{
+		levelCount = 0;
+	}
+	int initialCount = levelCount;
 	int pos = 0;
 	int len = static_cast<int>(content.length());
 
@@ -391,7 +412,7 @@ bool LevelManager::loadLevelFile(const char* fileName)
 		}
 	}
 
-	return levelCount > 0;
+	return levelCount > initialCount;
 }
 
 void LevelManager::loadDefaultLevels()
@@ -514,6 +535,70 @@ void LevelManager::loadDefaultLevels()
 	levels[levelCount++] = lEnd;
 }
 
+void LevelManager::loadDefaultAct4Levels()
+{
+	if (levelCount + 5 > MAX_LEVEL_DEFS)
+	{
+		return;
+	}
+
+	LevelDefinition l41;
+	l41.levelId = 20; l41.code = "4.1"; l41.mode = LEVEL_MODE_HEAP_BUILD; l41.seed = 4101;
+	l41.name = "4.1 - Activate the Vault";
+	l41.objective = "Build a valid Max Heap! Click a parent and its LARGER child (in Tree or Array View) to swap until every parent >= its children.";
+	l41.hint = "Work bottom-up from index (n/2 - 1) to 0. Swap each red violating parent with its larger child (or press Build Max Heap).";
+	l41.stageCount = 2;
+	int s41a[7] = { 18, 42, 27, 65, 31, 54, 12 };
+	int s41b[7] = { 10, 20, 30, 40, 50, 60, 70 };
+	l41.stageKeyCounts[0] = 7; for (int i = 0; i < 7; i++) l41.stageKeys[0][i] = s41a[i];
+	l41.stageKeyCounts[1] = 7; for (int i = 0; i < 7; i++) l41.stageKeys[1][i] = s41b[i];
+	levels[levelCount++] = l41;
+
+	LevelDefinition l42;
+	l42.levelId = 21; l42.code = "4.2"; l42.mode = LEVEL_MODE_HEAP_REPAIR; l42.seed = 4202;
+	l42.name = "4.2 - Repair the Security Locks";
+	l42.objective = "Repair the deliberately disturbed Max Heap using sift-up and sift-down swaps (or select the faulty node and click Heapify).";
+	l42.hint = "Stage 1 has an oversized leaf that must sift UP to the root. Stage 2 has a weak root that must sift DOWN with its larger child.";
+	l42.stageCount = 2;
+	int s42a[7] = { 80, 65, 70, 40, 55, 30, 95 };
+	int s42b[7] = { 15, 75, 68, 52, 48, 40, 35 };
+	l42.stageKeyCounts[0] = 7; for (int i = 0; i < 7; i++) l42.stageKeys[0][i] = s42a[i];
+	l42.stageKeyCounts[1] = 7; for (int i = 0; i < 7; i++) l42.stageKeys[1][i] = s42b[i];
+	levels[levelCount++] = l42;
+
+	LevelDefinition l43;
+	l43.levelId = 22; l43.code = "4.3"; l43.mode = LEVEL_MODE_HEAP_EXTRACT; l43.seed = 4303;
+	l43.name = "4.3 - Extract the Greatest Treasure";
+	l43.objective = "Extract the 4 highest-value treasures! Click Extract Max to move the root to the sorted region, then restore the active Max Heap.";
+	l43.hint = "Click Extract Max when the active heap is valid, then sift the new root down until every red violation disappears.";
+	l43.stageCount = 1;
+	int s43[7] = { 90, 75, 75, 50, 60, 40, 70 };
+	l43.stageKeyCounts[0] = 7; for (int i = 0; i < 7; i++) l43.stageKeys[0][i] = s43[i];
+	l43.queryCount = 1; l43.queryK[0] = 4;
+	levels[levelCount++] = l43;
+
+	LevelDefinition l44;
+	l44.levelId = 23; l44.code = "4.4"; l44.mode = LEVEL_MODE_HEAP_RACE; l44.seed = 4404;
+	l44.name = "4.4 - Race Against the Guards";
+	l44.objective = "Beat the alarm! Build the Max Heap and complete 5 Extract Max + Heapify iterations before the alarm meter fills.";
+	l44.hint = "Eliminate all red violations first, then alternate Extract Max and sift-down repairs without making invalid swaps.";
+	l44.stageCount = 1;
+	int s44[8] = { 45, 70, 45, 90, 70, 30, 90, 60 };
+	l44.stageKeyCounts[0] = 8; for (int i = 0; i < 8; i++) l44.stageKeys[0][i] = s44[i];
+	l44.queryCount = 1; l44.queryK[0] = 5;
+	levels[levelCount++] = l44;
+
+	LevelDefinition l45;
+	l45.levelId = 24; l45.code = "4.5"; l45.mode = LEVEL_MODE_HEAP_BOSS; l45.seed = 4505;
+	l45.name = "4.5 - Final Vault Boss";
+	l45.objective = "Complete the full Heap Sort workflow! Build the Max Heap and extract every treasure until the entire array is sorted ascending.";
+	l45.hint = "Step 1: Make every parent >= its children. Step 2: Repeatedly Extract Max and repair the root until all 9 treasures are sorted!";
+	l45.stageCount = 1;
+	int s45[9] = { 24, 62, 15, 88, 41, 73, 55, 19, 88 };
+	l45.stageKeyCounts[0] = 9; for (int i = 0; i < 9; i++) l45.stageKeys[0][i] = s45[i];
+	levels[levelCount++] = l45;
+}
+
 int LevelManager::getLevelCount() const
 {
 	return levelCount;
@@ -548,12 +633,12 @@ const LevelDefinition* LevelManager::getCurrentLevelDef() const
 int LevelManager::getNextLevelId() const
 {
 	const LevelDefinition* def = getCurrentLevelDef();
-	if (def == nullptr)
+	if (def == nullptr || def->mode == LEVEL_MODE_ENDLESS)
 	{
 		return -1;
 	}
 
-	// Walk the frozen CAMPAIGN[] order (not levelId + 1, because 15 -> 99)
+	// Walk the CAMPAIGN[] order (3.1 -> ... -> 3.5 -> ENDLESS; 4.1 -> 4.2 -> 4.3 -> 4.4 -> 4.5 -> -1)
 	for (int i = 0; i < CAMPAIGN_COUNT; i++)
 	{
 		if (CAMPAIGN[i].implemented && CAMPAIGN[i].levelId == def->levelId)
@@ -586,7 +671,7 @@ void LevelManager::scanUnbalancedNodes(AVLNode* node)
 	{
 		return;
 	}
-	int bf = activeTree->getBalanceFactor(node);
+	int bf = activeTree->balanceFactor(node);
 	if ((bf < -1 || bf > 1) && unbalancedTotal < MAX_BADGE_TARGETS)
 	{
 		unbalancedNodeIds[unbalancedTotal] = node->id;
@@ -613,7 +698,7 @@ AVLNode* LevelManager::findLowestUnbalanced(AVLNode* node) const
 	{
 		return rightUnb;
 	}
-	int bf = activeTree->getBalanceFactor(node);
+	int bf = activeTree->balanceFactor(node);
 	if (bf < -1 || bf > 1)
 	{
 		return node;
@@ -636,16 +721,16 @@ void LevelManager::computeDoubleRotationPlan()
 		return;
 	}
 
-	int bf = activeTree->getBalanceFactor(pivot);
+	int bf = activeTree->balanceFactor(pivot);
 	secondRotPivotId = pivot->id;
-	if (bf > 1 && pivot->left != nullptr && activeTree->getBalanceFactor(pivot->left) < 0)
+	if (bf > 1 && pivot->left != nullptr && activeTree->balanceFactor(pivot->left) < 0)
 	{
 		expectedDoubleCase = LR;
 		firstRotPivotId = pivot->left->id;
 		firstRotLeft = true;
 		secondRotLeft = false;
 	}
-	else if (bf < -1 && pivot->right != nullptr && activeTree->getBalanceFactor(pivot->right) > 0)
+	else if (bf < -1 && pivot->right != nullptr && activeTree->balanceFactor(pivot->right) > 0)
 	{
 		expectedDoubleCase = RL;
 		firstRotPivotId = pivot->right->id;
@@ -779,7 +864,7 @@ int LevelManager::computeOptimalStepsForLevel(const LevelDefinition& def)
 		{
 			top--;
 			AVLNode* n = stack[top];
-			int bf = scratchTree->getBalanceFactor(n);
+			int bf = scratchTree->balanceFactor(n);
 			if (bf < -1 || bf > 1)
 			{
 				count++;
@@ -841,6 +926,58 @@ int LevelManager::computeOptimalStepsForLevel(const LevelDefinition& def)
 		}
 		return totalSteps > 0 ? totalSteps : 9;
 	}
+	else if (isHeapMode(def.mode))
+	{
+		scratchHeap->setEventRecording(false);
+		int totalSteps = 0;
+		if (def.mode == LEVEL_MODE_HEAP_BUILD || def.mode == LEVEL_MODE_HEAP_REPAIR)
+		{
+			for (int s = 0; s < def.stageCount; s++)
+			{
+				scratchHeap->clear();
+				scratchHeap->loadUnsortedArray(def.stageKeys[s], def.stageKeyCounts[s]);
+				scratchHeap->resetMetrics();
+				scratchHeap->buildMaxHeap();
+				totalSteps += scratchHeap->getSwapCount();
+			}
+		}
+		else if (def.mode == LEVEL_MODE_HEAP_EXTRACT)
+		{
+			scratchHeap->clear();
+			scratchHeap->loadUnsortedArray(def.stageKeys[0], def.stageKeyCounts[0]);
+			scratchHeap->resetMetrics();
+			int targetExt = (def.queryCount > 0 && def.queryK[0] > 0) ? def.queryK[0] : 3;
+			if (targetExt > def.stageKeyCounts[0]) targetExt = def.stageKeyCounts[0];
+			for (int e = 0; e < targetExt; e++)
+			{
+				scratchHeap->extractMax();
+			}
+			totalSteps = scratchHeap->getStepCount();
+		}
+		else if (def.mode == LEVEL_MODE_HEAP_RACE)
+		{
+			scratchHeap->clear();
+			scratchHeap->loadUnsortedArray(def.stageKeys[0], def.stageKeyCounts[0]);
+			scratchHeap->resetMetrics();
+			scratchHeap->buildMaxHeap();
+			int targetExt = (def.queryCount > 0 && def.queryK[0] > 0) ? def.queryK[0] : 4;
+			if (targetExt > def.stageKeyCounts[0]) targetExt = def.stageKeyCounts[0];
+			for (int e = 0; e < targetExt; e++)
+			{
+				scratchHeap->extractMax();
+			}
+			totalSteps = scratchHeap->getStepCount();
+		}
+		else if (def.mode == LEVEL_MODE_HEAP_BOSS)
+		{
+			scratchHeap->clear();
+			scratchHeap->loadUnsortedArray(def.stageKeys[0], def.stageKeyCounts[0]);
+			scratchHeap->resetMetrics();
+			scratchHeap->heapSort();
+			totalSteps = scratchHeap->getStepCount();
+		}
+		return totalSteps > 0 ? totalSteps : 4;
+	}
 	else
 	{
 		// Endless mode
@@ -884,7 +1021,7 @@ void LevelManager::setupStage(int stageIdx)
 			activeTree->insertUnbalanced(def->stageKeys[s][i] + seedOffset);
 		}
 		AVLNode* pivot = findLowestUnbalanced(activeTree->getRoot());
-		int bf = pivot != nullptr ? activeTree->getBalanceFactor(pivot) : 0;
+		int bf = pivot != nullptr ? activeTree->balanceFactor(pivot) : 0;
 		string caseStr = (bf > 1) ? "LL (Left-Left)" : "RR (Right-Right)";
 		statusMessage = "Stage " + to_string(s + 1) + "/" + to_string(def->stageCount) +
 			" [" + caseStr + "]: Select pivot room or drag its heavy child to rotate!";
@@ -941,6 +1078,53 @@ void LevelManager::setupStage(int stageIdx)
 		computePredictionForNextKey();
 		statusMessage = "ENDLESS SURVIVAL: Predict rotation for incoming INSERT " + to_string(endlessNextKey) + " before timer expires!";
 	}
+	else if (isHeapMode(def->mode))
+	{
+		int s = stageIdx;
+		if (s < 0 || s >= def->stageCount) s = 0;
+		activeHeap->clear();
+		activeHeap->setEventRecording(false);
+		activeHeap->loadUnsortedArray(def->stageKeys[s], def->stageKeyCounts[s]);
+		activeHeap->setEventRecording(true);
+		activeHeap->resetMetrics();
+		heapSelectedIndex = -1;
+		heapExtractedCount = 0;
+		heapSortCompletedBadge = false;
+
+		if (def->mode == LEVEL_MODE_HEAP_BUILD)
+		{
+			heapTargetExtractions = 0;
+			statusMessage = "Stage " + to_string(s + 1) + "/" + to_string(def->stageCount) +
+				": Click a violating parent and its LARGER child to build a Max Heap!";
+		}
+		else if (def->mode == LEVEL_MODE_HEAP_REPAIR)
+		{
+			heapTargetExtractions = 0;
+			statusMessage = "Stage " + to_string(s + 1) + "/" + to_string(def->stageCount) +
+				(s == 0
+					? ": Repair the oversized leaf (sift-up swaps or select & click Heapify)!"
+					: ": Repair the weak root (sift-down swaps or select & click Heapify)!");
+		}
+		else if (def->mode == LEVEL_MODE_HEAP_EXTRACT)
+		{
+			heapTargetExtractions = (def->queryCount > 0 && def->queryK[0] > 0) ? def->queryK[0] : 4;
+			if (heapTargetExtractions > def->stageKeyCounts[s]) heapTargetExtractions = def->stageKeyCounts[s];
+			statusMessage = "Click Extract Max (0/" + to_string(heapTargetExtractions) +
+				" extracted), then repair the remaining active Max Heap!";
+		}
+		else if (def->mode == LEVEL_MODE_HEAP_RACE)
+		{
+			heapTargetExtractions = (def->queryCount > 0 && def->queryK[0] > 0) ? def->queryK[0] : 5;
+			if (heapTargetExtractions > def->stageKeyCounts[s]) heapTargetExtractions = def->stageKeyCounts[s];
+			statusMessage = "Race the alarm! Build Max Heap first, then complete " +
+				to_string(heapTargetExtractions) + " Extract Max + Heapify iterations.";
+		}
+		else if (def->mode == LEVEL_MODE_HEAP_BOSS)
+		{
+			heapTargetExtractions = def->stageKeyCounts[s];
+			statusMessage = "FINAL VAULT BOSS: Build Max Heap, then repeatedly Extract Max & repair until sorted ascending!";
+		}
+	}
 
 	activeTree->setEventRecording(true);
 	activeTree->getEventLog().clear();
@@ -994,17 +1178,22 @@ void LevelManager::pushUndoState()
 			undoStageIndex[i] = undoStageIndex[i + 1];
 			undoDoubleStep[i] = undoDoubleStep[i + 1];
 			undoIdentifiedCase[i] = undoIdentifiedCase[i + 1];
+			undoHeapExtractedCount[i] = undoHeapExtractedCount[i + 1];
 		}
 		undoCount = MAX_UNDO_HISTORY - 1;
 	}
 
 	int len = 0;
-	if (saveManager.captureSnapshot(*activeTree, undoBuffers[undoCount], SNAPSHOT_BUF_CAPACITY, len))
+	bool captured = isCurrentLevelHeap()
+		? saveManager.captureHeapSnapshot(*activeHeap, undoBuffers[undoCount], SNAPSHOT_BUF_CAPACITY, len)
+		: saveManager.captureSnapshot(*activeTree, undoBuffers[undoCount], SNAPSHOT_BUF_CAPACITY, len);
+	if (captured)
 	{
 		undoSubIndex[undoCount] = currentSubIndex;
 		undoStageIndex[undoCount] = currentStage;
 		undoDoubleStep[undoCount] = doubleRotStep;
 		undoIdentifiedCase[undoCount] = expectedDoubleCase;
+		undoHeapExtractedCount[undoCount] = heapExtractedCount;
 		undoCount++;
 	}
 }
@@ -1019,6 +1208,23 @@ bool LevelManager::undoLastAction()
 
 	undoCount--;
 	const LevelDefinition* def = getCurrentLevelDef();
+	if (isCurrentLevelHeap())
+	{
+		if (saveManager.restoreHeapSnapshot(*activeHeap, undoBuffers[undoCount]))
+		{
+			currentStage = undoStageIndex[undoCount];
+			heapExtractedCount = undoHeapExtractedCount[undoCount];
+			heapSelectedIndex = -1;
+			stageWaitingAdvance = false;
+			levelWon = false;
+			heapSortCompletedBadge = false;
+			statusMessage = "Undid last heap action via snapshot.";
+			notifyTreeMutated();
+			return true;
+		}
+		return false;
+	}
+
 	if (def != nullptr && (def->mode == LEVEL_MODE_SINGLE_ROT || def->mode == LEVEL_MODE_DOUBLE_ROT || def->mode == LEVEL_MODE_BADGES))
 	{
 		// In manual repair / unbalanced levels, re-setup the stage so unbalanced state is restored cleanly
@@ -1084,7 +1290,7 @@ bool LevelManager::handleNodeClick(int nodeId)
 				scoreSystem.addSteps(1);
 				scoreSystem.addBonus(20);
 				statusMessage = "Correct! Room " + to_string(clicked->key) + " has violation BF = " +
-					to_string(activeTree->getBalanceFactor(clicked)) + " (" +
+					to_string(activeTree->balanceFactor(clicked)) + " (" +
 					to_string(unbalancedFoundCount) + "/" + to_string(unbalancedTotal) + " found).";
 
 				if (scoreSystem.isAlarmFull() && unbalancedFoundCount < unbalancedTotal)
@@ -1104,7 +1310,7 @@ bool LevelManager::handleNodeClick(int nodeId)
 		// Clicked a balanced room -> penalty!
 		scoreSystem.applyWrongClickPenalty();
 		statusMessage = "Penalty (+1 Alarm)! Room " + to_string(clicked->key) + " is balanced (BF = " +
-			to_string(activeTree->getBalanceFactor(clicked)) + ").";
+			to_string(activeTree->balanceFactor(clicked)) + ").";
 		if (scoreSystem.isAlarmFull())
 		{
 			levelFailed = true;
@@ -1203,7 +1409,7 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 		{
 			return false;
 		}
-		int bf = activeTree->getBalanceFactor(expectedPivot);
+		int bf = activeTree->balanceFactor(expectedPivot);
 		bool expectedLeftDir = (bf < -1); // RR needs Rotate Left; LL needs Rotate Right
 
 		if (pivotId != expectedPivot->id || rotateLeftDir != expectedLeftDir)
@@ -1961,4 +2167,428 @@ int LevelManager::getEndlessNextKey() const
 bool LevelManager::isEndlessNextDelete() const
 {
 	return endlessNextIsDelete;
+}
+
+// ---------------------------------------------------------------------------
+// Act 4 — The Heap Fortress (Max Heap & Heap Sort) Gameplay Logic
+// ---------------------------------------------------------------------------
+bool LevelManager::isHeapMode(int mode) const
+{
+	return mode >= LEVEL_MODE_HEAP_BUILD && mode <= LEVEL_MODE_HEAP_BOSS;
+}
+
+bool LevelManager::isCurrentLevelHeap() const
+{
+	const LevelDefinition* def = getCurrentLevelDef();
+	return def != nullptr && isHeapMode(def->mode);
+}
+
+MaxHeap* LevelManager::getHeap()
+{
+	return activeHeap;
+}
+
+const MaxHeap* LevelManager::getHeap() const
+{
+	return activeHeap;
+}
+
+int LevelManager::getHeapSelectedIndex() const
+{
+	return heapSelectedIndex;
+}
+
+void LevelManager::setHeapSelectedIndex(int idx)
+{
+	if (idx < 0 || idx >= activeHeap->getHeapSize())
+	{
+		heapSelectedIndex = -1;
+	}
+	else
+	{
+		heapSelectedIndex = idx;
+	}
+}
+
+int LevelManager::getHeapExtractedCount() const
+{
+	return heapExtractedCount;
+}
+
+int LevelManager::getHeapTargetExtractions() const
+{
+	return heapTargetExtractions;
+}
+
+int LevelManager::getRecommendedHeapIndex() const
+{
+	if (activeHeap == nullptr)
+	{
+		return -1;
+	}
+	return activeHeap->findFirstViolation();
+}
+
+bool LevelManager::hasFinalVaultBadge() const
+{
+	return heapSortCompletedBadge;
+}
+
+string LevelManager::getSortedArrayString() const
+{
+	if (activeHeap == nullptr || activeHeap->getTotalSize() <= 0)
+	{
+		return "[]";
+	}
+	string out = "[";
+	int n = activeHeap->getTotalSize();
+	for (int i = 0; i < n; i++)
+	{
+		if (i > 0) out += ", ";
+		out += to_string(activeHeap->getValueAt(i));
+	}
+	out += "]";
+	return out;
+}
+
+void LevelManager::checkAct4Completion()
+{
+	const LevelDefinition* def = getCurrentLevelDef();
+	if (def == nullptr || !isHeapMode(def->mode) || levelWon || levelFailed)
+	{
+		return;
+	}
+
+	if (def->mode == LEVEL_MODE_HEAP_BUILD || def->mode == LEVEL_MODE_HEAP_REPAIR)
+	{
+		if (activeHeap->isMaxHeap())
+		{
+			scoreSystem.addBonus(35);
+			if (currentStage + 1 < def->stageCount)
+			{
+				stageWaitingAdvance = true;
+				stageAdvanceTimer = 1.0f;
+				statusMessage = "Stage " + to_string(currentStage + 1) + "/" + to_string(def->stageCount) +
+					" Max Heap Valid! Preparing next vault chamber...";
+			}
+			else
+			{
+				levelWon = true;
+				statusMessage = (def->mode == LEVEL_MODE_HEAP_BUILD)
+					? "Vault Activated! Every parent >= its children!"
+					: "Security Locks Repaired! Max Heap property restored!";
+			}
+			return;
+		}
+	}
+	else if (def->mode == LEVEL_MODE_HEAP_EXTRACT || def->mode == LEVEL_MODE_HEAP_RACE)
+	{
+		if (heapExtractedCount >= heapTargetExtractions && activeHeap->isMaxHeap() && activeHeap->checkSortedRegion())
+		{
+			scoreSystem.addBonus(60);
+			levelWon = true;
+			statusMessage = "Extracted " + to_string(heapExtractedCount) +
+				" treasures into the sorted region with valid Max Heap!";
+			return;
+		}
+	}
+	else if (def->mode == LEVEL_MODE_HEAP_BOSS)
+	{
+		// Auto-finalize the final remaining active element (index 0) when heapSize == 1 and sorted region is valid
+		if (activeHeap->getHeapSize() == 1 && activeHeap->checkSortedRegion())
+		{
+			int lastVal = 0;
+			activeHeap->extractMaxSwapOnly(lastVal);
+			heapExtractedCount = activeHeap->getSortedCount();
+		}
+		if (activeHeap->getHeapSize() == 0 && activeHeap->isSortedAscending())
+		{
+			scoreSystem.addBonus(100);
+			heapSortCompletedBadge = true;
+			levelWon = true;
+			statusMessage = "FINAL VAULT UNLOCKED! Array sorted ascending: " + getSortedArrayString();
+			return;
+		}
+	}
+
+	if (scoreSystem.isAlarmFull() && !levelWon)
+	{
+		levelFailed = true;
+		statusMessage = "ALARM FULL! The Heap Fortress guards locked down the vault!";
+	}
+}
+
+bool LevelManager::handleHeapIndexClick(int index)
+{
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelHeap())
+	{
+		return false;
+	}
+
+	if (index < 0 || index >= activeHeap->getTotalSize())
+	{
+		heapSelectedIndex = -1;
+		return false;
+	}
+
+	if (index >= activeHeap->getHeapSize())
+	{
+		statusMessage = "Index [" + to_string(index) + "] is already locked in the SORTED REGION! Select inside Active Heap [0.." +
+			to_string(activeHeap->getHeapSize() - 1) + "].";
+		heapSelectedIndex = -1;
+		return false;
+	}
+
+	// First click selects the node/cell
+	if (heapSelectedIndex < 0 || heapSelectedIndex >= activeHeap->getHeapSize())
+	{
+		heapSelectedIndex = index;
+		statusMessage = "Selected [" + to_string(index) + "] (val=" + to_string(activeHeap->getValueAt(index)) +
+			"). Click its parent or child to swap, or press Heapify.";
+		return true;
+	}
+
+	// Clicking the same index deselects it
+	if (heapSelectedIndex == index)
+	{
+		heapSelectedIndex = -1;
+		statusMessage = "Selection cleared.";
+		return true;
+	}
+
+	// Second click attempts a parent-child swap
+	int idxA = heapSelectedIndex;
+	int idxB = index;
+	heapSelectedIndex = -1;
+
+	if (!activeHeap->isValidParentChildSwap(idxA, idxB))
+	{
+		scoreSystem.applyWrongClickPenalty();
+		bool isPair = (activeHeap->leftChildIndex(idxA) == idxB || activeHeap->rightChildIndex(idxA) == idxB ||
+			activeHeap->leftChildIndex(idxB) == idxA || activeHeap->rightChildIndex(idxB) == idxA);
+		if (!isPair)
+		{
+			statusMessage = "INVALID SWAP (+1 Alarm): [" + to_string(idxA) + "] and [" + to_string(idxB) + "] are not a parent-child pair!";
+		}
+		else
+		{
+			int p = (idxA < idxB) ? idxA : idxB;
+			int c = (idxA < idxB) ? idxB : idxA;
+			if (activeHeap->getValueAt(c) <= activeHeap->getValueAt(p))
+			{
+				statusMessage = "INVALID SWAP (+1 Alarm): Parent [" + to_string(p) + "]=" +
+					to_string(activeHeap->getValueAt(p)) + " is already >= child [" + to_string(c) + "]=" +
+					to_string(activeHeap->getValueAt(c)) + "!";
+			}
+			else
+			{
+				statusMessage = "INVALID SWAP (+1 Alarm): Must swap parent [" + to_string(p) +
+					"] with its LARGER child!";
+			}
+		}
+		checkAct4Completion();
+		return false;
+	}
+
+	pushUndoState();
+	notifyTreeWillMutate();
+	activeHeap->swapIndices(idxA, idxB, HEAP_SWAP_MANUAL);
+	scoreSystem.addSteps(1);
+	statusMessage = "Swapped [" + to_string(idxA) + "] <-> [" + to_string(idxB) + "]! " +
+		(activeHeap->isMaxHeap() ? "Max Heap property holds!" : "Keep repairing remaining violations.");
+	checkAct4Completion();
+	notifyTreeMutated();
+	return true;
+}
+
+bool LevelManager::handleHeapBuildAction()
+{
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelHeap())
+	{
+		return false;
+	}
+	const LevelDefinition* def = getCurrentLevelDef();
+	if (def->mode != LEVEL_MODE_HEAP_BUILD && def->mode != LEVEL_MODE_HEAP_RACE && def->mode != LEVEL_MODE_HEAP_BOSS)
+	{
+		statusMessage = "Build Max Heap is disabled in this level.";
+		return false;
+	}
+	if (activeHeap->isMaxHeap())
+	{
+		statusMessage = "Active heap is already a valid Max Heap!";
+		return false;
+	}
+
+	pushUndoState();
+	notifyTreeWillMutate();
+	int beforeSwaps = activeHeap->getSwapCount();
+	activeHeap->buildMaxHeap();
+	int swapsDone = activeHeap->getSwapCount() - beforeSwaps;
+	if (swapsDone < 1) swapsDone = 1;
+	scoreSystem.addSteps(swapsDone);
+	heapSelectedIndex = -1;
+	statusMessage = "Bottom-up Build Max Heap completed (" + to_string(swapsDone) + " swaps).";
+	checkAct4Completion();
+	notifyTreeMutated();
+	return true;
+}
+
+bool LevelManager::handleHeapifyAction(int index)
+{
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelHeap())
+	{
+		return false;
+	}
+
+	int targetIdx = index;
+	if (targetIdx < 0 || targetIdx >= activeHeap->getHeapSize())
+	{
+		targetIdx = (heapSelectedIndex >= 0 && heapSelectedIndex < activeHeap->getHeapSize())
+			? heapSelectedIndex
+			: activeHeap->findFirstViolation();
+	}
+
+	if (targetIdx < 0 || targetIdx >= activeHeap->getHeapSize())
+	{
+		scoreSystem.applyWrongClickPenalty();
+		statusMessage = "Unnecessary Heapify (+1 Alarm): Active heap already satisfies the Max Heap property!";
+		checkAct4Completion();
+		return false;
+	}
+
+	// Check if target can sift down (parent < child) or sift up (child > parent)
+	bool canDown = activeHeap->hasViolationAt(targetIdx);
+	int parentIdx = activeHeap->parentIndex(targetIdx);
+	bool canUp = (parentIdx >= 0 && activeHeap->getValueAt(targetIdx) > activeHeap->getValueAt(parentIdx));
+
+	if (!canDown && !canUp)
+	{
+		scoreSystem.applyWrongClickPenalty();
+		statusMessage = "Invalid Heapify (+1 Alarm): Node [" + to_string(targetIdx) +
+			"] has no parent-child violation!";
+		checkAct4Completion();
+		return false;
+	}
+
+	pushUndoState();
+	notifyTreeWillMutate();
+	int beforeSwaps = activeHeap->getSwapCount();
+	if (canDown)
+	{
+		activeHeap->heapify(targetIdx);
+	}
+	else
+	{
+		activeHeap->getEventLog().clear();
+		activeHeap->siftUp(targetIdx);
+	}
+	int swapsDone = activeHeap->getSwapCount() - beforeSwaps;
+	if (swapsDone < 1) swapsDone = 1;
+	scoreSystem.addSteps(swapsDone);
+	heapSelectedIndex = -1;
+	statusMessage = string(canDown ? "Sift-Down Heapify" : "Sift-Up Repair") + " at [" +
+		to_string(targetIdx) + "] (" + to_string(swapsDone) + " swap" + (swapsDone == 1 ? "" : "s") + ").";
+	checkAct4Completion();
+	notifyTreeMutated();
+	return true;
+}
+
+bool LevelManager::handleHeapExtractMaxAction()
+{
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelHeap())
+	{
+		return false;
+	}
+	const LevelDefinition* def = getCurrentLevelDef();
+	if (def->mode != LEVEL_MODE_HEAP_EXTRACT && def->mode != LEVEL_MODE_HEAP_RACE && def->mode != LEVEL_MODE_HEAP_BOSS)
+	{
+		statusMessage = "Extract Max is disabled in this level.";
+		return false;
+	}
+
+	if (!activeHeap->canExtractMax())
+	{
+		scoreSystem.applyWrongClickPenalty();
+		statusMessage = (activeHeap->getHeapSize() <= 0)
+			? "INVALID EXTRACTION (+1 Alarm): Active heap is empty!"
+			: "INVALID EXTRACTION (+1 Alarm): Restore the Max Heap property before extracting the root!";
+		checkAct4Completion();
+		return false;
+	}
+
+	pushUndoState();
+	notifyTreeWillMutate();
+	int extracted = 0;
+	if (activeHeap->extractMaxSwapOnly(extracted))
+	{
+		heapExtractedCount++;
+		scoreSystem.addSteps(1);
+		heapSelectedIndex = -1;
+		statusMessage = "Extracted MAX = " + to_string(extracted) + " into Sorted Region (" +
+			to_string(heapExtractedCount) + "/" + to_string(heapTargetExtractions) + "). " +
+			(activeHeap->isMaxHeap() ? "Active heap valid!" : "Now sift-down root [0] to repair the active heap!");
+		checkAct4Completion();
+		notifyTreeMutated();
+		return true;
+	}
+	return false;
+}
+
+bool LevelManager::handleHeapSortAction()
+{
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelHeap())
+	{
+		return false;
+	}
+	const LevelDefinition* def = getCurrentLevelDef();
+	if (def->mode != LEVEL_MODE_HEAP_RACE && def->mode != LEVEL_MODE_HEAP_BOSS)
+	{
+		statusMessage = "Heap Sort is only available in Levels 4.4 and 4.5.";
+		return false;
+	}
+
+	pushUndoState();
+	notifyTreeWillMutate();
+	int beforeSteps = activeHeap->getStepCount();
+
+	if (def->mode == LEVEL_MODE_HEAP_RACE)
+	{
+		// Execute one full extract + heapify iteration
+		bool wasMaxHeap = activeHeap->isMaxHeap();
+		activeHeap->heapSortStep();
+		if (wasMaxHeap)
+		{
+			heapExtractedCount = activeHeap->getSortedCount();
+		}
+		int stepsDone = activeHeap->getStepCount() - beforeSteps;
+		if (stepsDone < 1) stepsDone = 1;
+		scoreSystem.addSteps(stepsDone);
+		statusMessage = "Heap Sort Step completed (" + to_string(stepsDone) + " steps, " +
+			to_string(heapExtractedCount) + "/" + to_string(heapTargetExtractions) + " extracted).";
+	}
+	else
+	{
+		// Level 4.5 Boss: complete full Heap Sort workflow in one animated log when fresh,
+		// or finish remaining extraction steps cleanly when already partially sorted
+		if (activeHeap->getSortedCount() == 0)
+		{
+			activeHeap->heapSort();
+		}
+		else
+		{
+			while (activeHeap->getHeapSize() > 0)
+			{
+				activeHeap->heapSortStep();
+			}
+		}
+		heapExtractedCount = activeHeap->getSortedCount();
+		int stepsDone = activeHeap->getStepCount() - beforeSteps;
+		if (stepsDone < 1) stepsDone = 1;
+		scoreSystem.addSteps(stepsDone);
+	}
+
+	heapSelectedIndex = -1;
+	checkAct4Completion();
+	notifyTreeMutated();
+	return true;
 }

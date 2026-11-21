@@ -21,19 +21,17 @@
 #include <SFML/Graphics.hpp>
 #include <SFML/Window.hpp>
 #include <SFML/System.hpp>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <cmath>
 #include <iostream>
 #include <fstream>
+#include <string>
 
-enum class PauseAction {
-    None,
-    Resume,
-    Restart,
-    QuitToMap
-};
+namespace PauseAction {
+    static const int None = 0;
+    static const int Resume = 1;
+    static const int Restart = 2;
+    static const int QuitToMap = 3;
+}
 
 class PauseMenu : public Screen {
 public:
@@ -53,8 +51,8 @@ public:
     void resetNextScreen() override;
     void onEnter() override;
 
-    bool        isCloseRequested() const;
-    PauseAction getAction() const;
+    bool isCloseRequested() const;
+    int  getAction() const;
 
 private:
     void updateLayout(float winW, float winH);
@@ -69,7 +67,7 @@ private:
     float              m_overlayAlpha;
     float              m_openTimer;
     bool               m_closeRequested;
-    PauseAction        m_action;
+    int                m_action;
 
     // Font
     sf::Font m_font;

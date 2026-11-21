@@ -492,7 +492,7 @@ void testManualRotationsAndSearch()
 	manualTree->insertUnbalanced(10);
 	manualTree->insertUnbalanced(20);
 	check(!manualTree->isBalanced(), "insertUnbalanced (30, 10, 20) creates LR imbalance");
-	check(manualTree->getBalanceFactor(manualTree->getRoot()) == 2, "Root 30 has BF = +2");
+	check(manualTree->balanceFactor(manualTree->getRoot()) == 2, "Root 30 has BF = +2");
 
 	// LR manual repair: first rotateLeft on child (id 2, key 10), then rotateRight on root (id 1, key 30)
 	AVLNode* leftChild = manualTree->getRoot()->left;
@@ -536,13 +536,13 @@ void testPhase3LevelLogicAndScoring()
 	check(score.calculateScore() == 1000 - 100 - 50, "Wrong rotation deducts 50 points plus alarm step cost");
 
 	LevelManager* mgr = new LevelManager();
-	check(CAMPAIGN_COUNT == 10, "Frozen CAMPAIGN table has exactly 10 nodes");
+	check(CAMPAIGN_COUNT == 14, "CAMPAIGN table has 14 nodes (Act 1-2 placeholders, 7 Act 3, 5 Act 4)");
 	check(CAMPAIGN[0].act == ACT_1 && !CAMPAIGN[0].implemented, "Act 1 is unimplemented");
 	check(CAMPAIGN[1].act == ACT_2 && !CAMPAIGN[1].implemented, "Act 2 is unimplemented");
 	check(CAMPAIGN[2].levelId == 10 && CAMPAIGN[2].implemented, "Act 3 starts with 3.1 (id 10)");
 	check(CAMPAIGN[8].levelId == 99 && CAMPAIGN[8].implemented, "Act 3 ends with Endless (id 99)");
-	check(CAMPAIGN[9].act == ACT_4 && !CAMPAIGN[9].implemented, "Act 4 is unimplemented");
-	check(mgr->getLevelCount() == 7, "levels_act3.json loaded all 7 Act 3 levels (3.1, 3.2, 3.3, 3.4, 3.4B, 3.5, Endless)");
+	check(CAMPAIGN[9].act == ACT_4 && CAMPAIGN[9].implemented, "Act 4 is implemented");
+	check(mgr->getLevelCount() == 12, "levels_act3.json + levels_act4.json loaded all 12 levels (7 Act 3 + 5 Act 4)");
 
 	// Test frozen campaign progression via getNextLevelId(): 3.1 -> 3.2 -> 3.3 -> 3.4 -> 3.4B -> 3.5 -> ENDLESS -> -1
 	mgr->startLevelById(10); check(mgr->getNextLevelId() == 11, "getNextLevelId(3.1) == 3.2 (11)");

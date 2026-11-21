@@ -8,10 +8,71 @@
 #include "ResultScreen.h"
 #include "FailureScreen.h"
 #include "GameFonts.h"
+#include <SFML/Audio.hpp>
 #include <SFML/Graphics.hpp>
 #include <iostream>
 
 using namespace std;
+
+static bool loadFirst10SecondsAudio(sf::SoundBuffer& outBuffer) {
+    const char* candidates[] = {
+        "assets/Audio/gameaudio.wav",
+        "../assets/Audio/gameaudio.wav",
+        "../../assets/Audio/gameaudio.wav",
+        "gameaudio.wav"
+    };
+
+    sf::SoundBuffer fullBuffer;
+    bool loaded = false;
+    for (const char* path : candidates) {
+        if (fullBuffer.loadFromFile(path)) {
+            cout << "[Audio] Loaded background audio: " << path << endl;
+            loaded = true;
+            break;
+        }
+    }
+    if (!loaded) {
+        cerr << "[Audio] Warning: gameaudio.wav could not be loaded." << endl;
+        return false;
+    }
+
+    unsigned int channels = fullBuffer.getChannelCount();
+    unsigned int sampleRate = fullBuffer.getSampleRate();
+    sf::Uint64 totalSamples = fullBuffer.getSampleCount();
+    if (channels == 0u || sampleRate == 0u || totalSamples == 0u) {
+        return false;
+    }
+
+    // Slice strictly the first 10 seconds so only the first 10s ever plays
+    sf::Uint64 maxSamples = static_cast<sf::Uint64>(10u) * sampleRate * channels;
+    sf::Uint64 sliceSamples = (totalSamples < maxSamples) ? totalSamples : maxSamples;
+
+    const sf::Int16* raw = fullBuffer.getSamples();
+    sf::Int16* clipped = new sf::Int16[static_cast<size_t>(sliceSamples)];
+    for (sf::Uint64 i = 0; i < sliceSamples; ++i) {
+        clipped[i] = raw[i];
+    }
+
+    // Subtle 25ms micro-fade at the loop seam to prevent any click on loop wrap
+    sf::Uint64 fadeFrames = sampleRate / 40u; // 25ms
+    sf::Uint64 totalFrames = sliceSamples / channels;
+    if (fadeFrames > totalFrames / 4u) fadeFrames = totalFrames / 4u;
+    for (sf::Uint64 f = 0; f < fadeFrames; ++f) {
+        float gainOut = static_cast<float>(fadeFrames - 1u - f) / static_cast<float>(fadeFrames);
+        float gainIn  = static_cast<float>(f) / static_cast<float>(fadeFrames);
+        sf::Uint64 outFrame = totalFrames - fadeFrames + f;
+        for (unsigned int c = 0; c < channels; ++c) {
+            clipped[outFrame * channels + c] = static_cast<sf::Int16>(
+                static_cast<float>(clipped[outFrame * channels + c]) * gainOut);
+            clipped[f * channels + c] = static_cast<sf::Int16>(
+                static_cast<float>(clipped[f * channels + c]) * gainIn);
+        }
+    }
+
+    bool ok = outBuffer.loadFromSamples(clipped, sliceSamples, channels, sampleRate);
+    delete[] clipped;
+    return ok;
+}
 
 int main() {
     // SFML 2: ContextSettings uses antialiasingLevel
@@ -56,6 +117,19 @@ int main() {
     screenManager.registerScreen(ScreenID::SETTINGS, new PlaceholderScreen("SETTINGS"), true);
     screenManager.registerScreen(ScreenID::NOT_IMPLEMENTED, notImplScreen, true);
 
+    // Background game audio: loops only the first 10 seconds throughout the game,
+    // pauses on the alarm screen, and resumes when exiting the alarm screen.
+    sf::SoundBuffer gameAudioBuffer;
+    sf::Sound gameAudio;
+    bool gameAudioLoaded = loadFirst10SecondsAudio(gameAudioBuffer);
+    if (gameAudioLoaded) {
+        gameAudio.setBuffer(gameAudioBuffer);
+        gameAudio.setLoop(true);
+        gameAudio.setVolume(50.0f);
+        gameAudio.play();
+    }
+    bool wasOnAlarmScreen = false;
+
     sf::Clock clock;
 
     cout << "====================================================" << endl;
@@ -88,6 +162,33 @@ int main() {
         }
 
         screenManager.update(dt);
+
+        // Stop/pause background audio on alarm screen and resume when exiting it
+        int curScreenId = screenManager.getCurrentScreenId();
+        bool onAlarmScreen =
+            (curScreenId == ScreenID::FAILURE) ||
+            (curScreenId == ScreenID::RESULT && resultScreen->isAlarmScreen()) ||
+            (curScreenId == ScreenID::GAMEPLAY && gameplayScreen->isAlarmActive()) ||
+            (curScreenId == ScreenID::ENDLESS && endlessScreen->isAlarmActive());
+
+        if (wasOnAlarmScreen && !onAlarmScreen) {
+            gameplayScreen->stopAlarmSound();
+            endlessScreen->stopAlarmSound();
+        }
+        wasOnAlarmScreen = onAlarmScreen;
+
+        if (gameAudioLoaded) {
+            if (onAlarmScreen) {
+                if (gameAudio.getStatus() == sf::Sound::Playing) {
+                    gameAudio.pause();
+                }
+            }
+            else {
+                if (gameAudio.getStatus() != sf::Sound::Playing) {
+                    gameAudio.play();
+                }
+            }
+        }
 
         window.clear(sf::Color(10, 13, 28));
         screenManager.draw(window);

@@ -1,7 +1,8 @@
 #pragma once
 #include "avl.h"
+#include "heap.h"
 
-const int MAX_CAMPAIGN_LEVELS = 20;
+const int MAX_CAMPAIGN_LEVELS = 25;
 
 struct GameSaveData
 {
@@ -21,6 +22,10 @@ public:
 	bool loadTree(const char* fileName, AVLTree& tree);
 	bool captureSnapshot(AVLTree& tree, char* buffer, int capacity, int& length);
 	bool restoreSnapshot(AVLTree& tree, const char* buffer);
+	bool saveHeap(const char* fileName, MaxHeap& heap);
+	bool loadHeap(const char* fileName, MaxHeap& heap);
+	bool captureHeapSnapshot(MaxHeap& heap, char* buffer, int capacity, int& length);
+	bool restoreHeapSnapshot(MaxHeap& heap, const char* buffer);
 	bool saveGame(const char* fileName, const GameSaveData& data, AVLTree& endlessTree);
 	bool loadGame(const char* fileName, GameSaveData& data, AVLTree& endlessTree);
 };

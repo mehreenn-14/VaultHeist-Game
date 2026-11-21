@@ -1,9 +1,100 @@
 #pragma once
 #include <cmath>
 #include "avl.h"
+#include "heap.h"
 using namespace std;
 
 const int MAX_LAYOUT_NODES = 512;
+
+struct HeapNodeVisualLayout
+{
+	int index;
+	int value;
+	int parentIdx;
+	int leftIdx;
+	int rightIdx;
+	int depth;
+	float x;
+	float y;
+	float radius;
+	bool isRoot;
+	bool isViolation;
+
+	HeapNodeVisualLayout()
+	{
+		index = -1;
+		value = 0;
+		parentIdx = -1;
+		leftIdx = -1;
+		rightIdx = -1;
+		depth = 0;
+		x = 0.0f;
+		y = 0.0f;
+		radius = 26.0f;
+		isRoot = false;
+		isViolation = false;
+	}
+};
+
+struct HeapArrayCellLayout
+{
+	int index;
+	int value;
+	float x;
+	float y;
+	float w;
+	float h;
+	bool inActiveHeap;
+	bool isSorted;
+	bool isRoot;
+	bool isViolation;
+
+	HeapArrayCellLayout()
+	{
+		index = -1;
+		value = 0;
+		x = 0.0f;
+		y = 0.0f;
+		w = 56.0f;
+		h = 52.0f;
+		inActiveHeap = false;
+		isSorted = false;
+		isRoot = false;
+		isViolation = false;
+	}
+};
+
+class HeapLayoutEngine
+{
+	HeapNodeVisualLayout treeNodes[MAX_LAYOUT_NODES];
+	int treeNodeCount;
+	HeapArrayCellLayout arrayCells[MAX_LAYOUT_NODES];
+	int arrayCellCount;
+	int activeHeapSize;
+	float arrayTopY;
+	float minX;
+	float maxX;
+	float minY;
+	float maxY;
+
+public:
+	HeapLayoutEngine();
+	void computeLayout(const int* values, int totalSize, int heapSize,
+		float centerX, float topY, float canvasWidth);
+	void computeLayout(const MaxHeap& heap, float centerX, float topY, float canvasWidth);
+
+	int getTreeNodeCount() const;
+	const HeapNodeVisualLayout* getTreeNodeAt(int index) const;
+	int getArrayCellCount() const;
+	const HeapArrayCellLayout* getArrayCellAt(int index) const;
+	int getActiveHeapSize() const;
+	float getArrayTopY() const;
+
+	int hitTestTreeNode(float worldX, float worldY) const;
+	int hitTestArrayCell(float worldX, float worldY) const;
+	int hitTestAny(float worldX, float worldY) const;
+	void getBounds(float& outMinX, float& outMaxX, float& outMinY, float& outMaxY) const;
+};
 
 struct NodeVisualLayout
 {

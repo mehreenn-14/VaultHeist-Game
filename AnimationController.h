@@ -78,3 +78,82 @@ private:
 	void updateInterpolatedPositions();
 	float easeInOutCubic(float t) const;
 };
+
+class HeapAnimationController
+{
+	int preValues[MAX_LAYOUT_NODES];
+	int preTotalSize;
+	int preHeapSize;
+
+	int postValues[MAX_LAYOUT_NODES];
+	int postTotalSize;
+	int postHeapSize;
+
+	int displayValues[MAX_LAYOUT_NODES];
+	int displayTotalSize;
+	int displayHeapSize;
+
+	int currentEventIndex;
+	int totalEvents;
+	float eventTimer;
+	float eventStepDuration;
+	float playbackSpeed;
+	float swapTween01;
+	bool paused;
+	bool active;
+
+	int activeCompareA;
+	int activeCompareB;
+	int activeSwapA;
+	int activeSwapB;
+	int activeHeapifyIndex;
+	int activeExtractIndex;
+	int activeMarkSortedIndex;
+	bool sortCompleteActive;
+
+public:
+	HeapAnimationController();
+
+	void capturePreOperationState(const MaxHeap& heap);
+	void startOperationAnimation(const MaxHeap& postHeap, const HeapEventLog& log);
+	void snapToFinal(const MaxHeap& heap);
+	void replay(const HeapEventLog& log);
+
+	void update(float dt, const HeapEventLog& log);
+
+	void togglePause();
+	void setPaused(bool isPaused);
+	bool isPaused() const;
+	bool isAnimating() const;
+
+	void stepForward(const HeapEventLog& log);
+	void stepBackward(const HeapEventLog& log);
+	void setScrubberProgress(float progress01, const HeapEventLog& log);
+	float getScrubberProgress() const;
+
+	void setPlaybackSpeed(float speed);
+	float getPlaybackSpeed() const;
+
+	int getCurrentEventIndex() const;
+	int getTotalEvents() const;
+
+	const int* getDisplayValues() const;
+	int getDisplayTotalSize() const;
+	int getDisplayHeapSize() const;
+
+	int getActiveCompareA() const;
+	int getActiveCompareB() const;
+	int getActiveSwapA() const;
+	int getActiveSwapB() const;
+	float getSwapTween01() const;
+	int getActiveHeapifyIndex() const;
+	int getActiveExtractIndex() const;
+	int getActiveMarkSortedIndex() const;
+	bool isSortCompleteActive() const;
+
+	string formatEventDescription(const HeapEvent* ev) const;
+
+private:
+	void rebuildDisplayStateAt(int eventIdx, const HeapEventLog& log);
+	float easeInOutCubic(float t) const;
+};
