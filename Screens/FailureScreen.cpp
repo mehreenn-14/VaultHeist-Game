@@ -239,6 +239,8 @@ bool FailureScreen::loadFont(const std::string& fontPath) {
 
     const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
     const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
+    const sf::Font* gartuxFont = GameFonts::gartuxGridFont();
+    const sf::Font& btnFont = (gartuxFont != nullptr) ? *gartuxFont : body;
 
     auto makeText = [&](const std::string& str, unsigned int sz, sf::Color col, bool bold = false) -> sf::Text* {
         sf::Text* t = new sf::Text(str, m_font, sz);
@@ -254,13 +256,20 @@ bool FailureScreen::loadFont(const std::string& fontPath) {
         return t;
     };
 
+    auto makeBtnText = [&](const std::string& str, unsigned int sz, sf::Color col, bool bold = false) -> sf::Text* {
+        sf::Text* t = new sf::Text(str, btnFont, sz);
+        t->setFillColor(col);
+        if (bold) t->setStyle(sf::Text::Bold);
+        return t;
+    };
+
     m_titleShadowText = makeText("ALARM TRIGGERED", GameFonts::scaleFont(40), sf::Color(120, 20, 30, 150), true);
     m_titleText       = makeText("ALARM TRIGGERED", GameFonts::scaleFont(40), sf::Color(224, 75, 75),       true);
     m_subtitleText    = makeBodyText("GUARDS HAVE ARRIVED.",                   GameFonts::scaleFont(14), sf::Color(160, 180, 225, 200));
     m_bodyText1       = makeBodyText("Your cover was blown. The alarm meter",  GameFonts::scaleFont(14), sf::Color(160, 180, 225, 200));
     m_bodyText2       = makeBodyText("reached maximum capacity.",              GameFonts::scaleFont(14), sf::Color(160, 180, 225, 200));
-    m_btnText[0]      = makeBodyText("RETRY",       GameFonts::scaleFont(14), sf::Color::White, true);
-    m_btnText[1]      = makeBodyText("BACK TO MAP", GameFonts::scaleFont(14), sf::Color::White, true);
+    m_btnText[0]      = makeBtnText("RETRY",       GameFonts::scaleFont(14), sf::Color::White, true);
+    m_btnText[1]      = makeBtnText("BACK TO MAP", GameFonts::scaleFont(14), sf::Color::White, true);
 
     updateLayout(m_windowSize.x, m_windowSize.y);
     return true;
@@ -520,8 +529,18 @@ void FailureScreen::draw(sf::RenderWindow& window) {
         if (m_titleShadowText) window.draw(*m_titleShadowText);
         if (m_titleText)       window.draw(*m_titleText);
         if (m_subtitleText)    window.draw(*m_subtitleText);
-        if (m_bodyText1)       window.draw(*m_bodyText1);
-        if (m_bodyText2)       window.draw(*m_bodyText2);
+        if (m_bodyText1) {
+            GameFonts::drawGartuxText(window, m_bodyText1->getString().toAnsiString(),
+                m_bodyText1->getPosition().x, m_bodyText1->getPosition().y,
+                m_bodyText1->getCharacterSize(), m_bodyText1->getFillColor(),
+                m_bodyText1->getStyle(), m_font, true, false);
+        }
+        if (m_bodyText2) {
+            GameFonts::drawGartuxText(window, m_bodyText2->getString().toAnsiString(),
+                m_bodyText2->getPosition().x, m_bodyText2->getPosition().y,
+                m_bodyText2->getCharacterSize(), m_bodyText2->getFillColor(),
+                m_bodyText2->getStyle(), m_font, true, false);
+        }
     }
 
     // Buttons

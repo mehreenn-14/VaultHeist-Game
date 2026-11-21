@@ -15,7 +15,14 @@ void GameplayScreen::onTreeWillMutateCallback(void* userData)
 	GameplayScreen* self = static_cast<GameplayScreen*>(userData);
 	if (self != nullptr)
 	{
-		self->m_animator.capturePreOperationPositions(self->m_layout);
+		if (self->m_levelManager->isCurrentLevelHeap())
+		{
+			self->m_heapAnimator.capturePreOperationState(*self->m_levelManager->getHeap());
+		}
+		else
+		{
+			self->m_animator.capturePreOperationPositions(self->m_layout);
+		}
 		self->m_hasPreOpSnapshot = true;
 	}
 }
@@ -25,14 +32,34 @@ void GameplayScreen::onTreeDidMutateCallback(void* userData)
 	GameplayScreen* self = static_cast<GameplayScreen*>(userData);
 	if (self != nullptr)
 	{
-		self->m_layout.computeLayout(*self->m_levelManager->getTree(), 640.0f, 165.0f, 72.0f, 102.0f);
-		if (self->m_hasPreOpSnapshot && self->m_levelManager->getTree()->getEventLog().getCount() > 0)
+		if (self->m_levelManager->isCurrentLevelHeap())
 		{
-			self->m_animator.startOperationAnimation(self->m_layout, self->m_levelManager->getTree()->getEventLog());
+			MaxHeap* heap = self->m_levelManager->getHeap();
+			if (self->m_hasPreOpSnapshot && heap->getEventLog().getCount() > 0)
+			{
+				self->m_heapAnimator.startOperationAnimation(*heap, heap->getEventLog());
+			}
+			else
+			{
+				self->m_heapAnimator.snapToFinal(*heap);
+			}
+			self->m_heapLayout.computeLayout(
+				self->m_heapAnimator.getDisplayValues(),
+				self->m_heapAnimator.getDisplayTotalSize(),
+				self->m_heapAnimator.getDisplayHeapSize(),
+				640.0f, 185.0f, 760.0f);
 		}
 		else
 		{
-			self->m_animator.snapToTarget(self->m_layout);
+			self->m_layout.computeLayout(*self->m_levelManager->getTree(), 640.0f, 165.0f, 72.0f, 102.0f);
+			if (self->m_hasPreOpSnapshot && self->m_levelManager->getTree()->getEventLog().getCount() > 0)
+			{
+				self->m_animator.startOperationAnimation(self->m_layout, self->m_levelManager->getTree()->getEventLog());
+			}
+			else
+			{
+				self->m_animator.snapToTarget(self->m_layout);
+			}
 		}
 		self->m_hasPreOpSnapshot = false;
 	}
@@ -70,6 +97,7 @@ GameplayScreen::GameplayScreen(bool endlessMode)
 
 	m_selectedNodeId = 0;
 	m_hoveredNodeId = 0;
+	m_hoveredHeapIndex = -1;
 	m_isDraggingNode = false;
 	m_draggedNodeId = 0;
 	m_dragStartWorldPos = sf::Vector2f(0.0f, 0.0f);
@@ -138,6 +166,20 @@ LevelManager* GameplayScreen::getLevelManager()
 	return m_levelManager;
 }
 
+bool GameplayScreen::isAlarmActive() const
+{
+	return (m_levelManager != nullptr && m_levelManager->isLevelFailed()) ||
+		m_alarmSound.getStatus() == sf::Sound::Playing;
+}
+
+void GameplayScreen::stopAlarmSound()
+{
+	if (m_alarmSoundLoaded && m_alarmSound.getStatus() != sf::Sound::Stopped)
+	{
+		m_alarmSound.stop();
+	}
+}
+
 bool GameplayScreen::loadFont()
 {
 	const char* candidates[] = {
@@ -177,11 +219,13 @@ bool GameplayScreen::loadBackground(const string& path)
 
 void GameplayScreen::startCampaignLevel(int levelId)
 {
+	stopAlarmSound();
 	m_alarmPlayed = false;
 	m_hasPreOpSnapshot = false;
 	m_levelManager->startLevelById(levelId);
 	m_selectedNodeId = 0;
 	m_hoveredNodeId = 0;
+	m_hoveredHeapIndex = -1;
 	m_isDraggingNode = false;
 	m_draggedNodeId = 0;
 	m_showHintBanner = false;
@@ -198,6 +242,25 @@ void GameplayScreen::startCampaignLevel(int levelId)
 
 void GameplayScreen::refreshTreeLayout(bool animateFromPrevious)
 {
+	if (m_levelManager->isCurrentLevelHeap())
+	{
+		MaxHeap* heap = m_levelManager->getHeap();
+		if (animateFromPrevious)
+		{
+			m_heapAnimator.startOperationAnimation(*heap, heap->getEventLog());
+		}
+		else
+		{
+			m_heapAnimator.snapToFinal(*heap);
+		}
+		m_heapLayout.computeLayout(
+			m_heapAnimator.getDisplayValues(),
+			m_heapAnimator.getDisplayTotalSize(),
+			m_heapAnimator.getDisplayHeapSize(),
+			640.0f, 185.0f, 760.0f);
+		return;
+	}
+
 	if (animateFromPrevious)
 	{
 		m_animator.capturePreOperationPositions(m_layout);
@@ -216,7 +279,14 @@ void GameplayScreen::refreshTreeLayout(bool animateFromPrevious)
 void GameplayScreen::fitTreeToView()
 {
 	float minX = 0.0f, maxX = 0.0f, minY = 0.0f, maxY = 0.0f;
-	m_layout.getBounds(minX, maxX, minY, maxY);
+	if (m_levelManager->isCurrentLevelHeap())
+	{
+		m_heapLayout.getBounds(minX, maxX, minY, maxY);
+	}
+	else
+	{
+		m_layout.getBounds(minX, maxX, minY, maxY);
+	}
 
 	float leftEdge = m_opPanelX + m_opPanelW + 16.0f;
 	float rightEdge = m_windowSize.x - m_eventLogW - 32.0f;
@@ -324,7 +394,14 @@ void GameplayScreen::executePanelAction(int actionId)
 		if (m_levelManager->undoLastAction())
 		{
 			m_selectedNodeId = 0;
-			m_animator.snapToTarget(m_layout);
+			if (m_levelManager->isCurrentLevelHeap())
+			{
+				refreshTreeLayout(false);
+			}
+			else
+			{
+				m_animator.snapToTarget(m_layout);
+			}
 		}
 	}
 	else if (actionId == PANEL_ACT_RESET)
@@ -332,8 +409,36 @@ void GameplayScreen::executePanelAction(int actionId)
 		m_hasPreOpSnapshot = false;
 		m_levelManager->resetCurrentLevel();
 		m_selectedNodeId = 0;
-		m_animator.snapToTarget(m_layout);
+		m_hoveredHeapIndex = -1;
+		refreshTreeLayout(false);
 		fitTreeToView();
+	}
+	else if (actionId == PANEL_ACT_HEAP_BUILD)
+	{
+		m_levelManager->handleHeapBuildAction();
+	}
+	else if (actionId == PANEL_ACT_HEAPIFY)
+	{
+		m_levelManager->handleHeapifyAction(m_levelManager->getHeapSelectedIndex());
+	}
+	else if (actionId == PANEL_ACT_HEAP_EXTRACT)
+	{
+		m_levelManager->handleHeapExtractMaxAction();
+	}
+	else if (actionId == PANEL_ACT_HEAP_SORT)
+	{
+		m_levelManager->handleHeapSortAction();
+	}
+	else if (actionId == PANEL_ACT_REPLAY)
+	{
+		if (m_levelManager->isCurrentLevelHeap())
+		{
+			m_heapAnimator.replay(m_levelManager->getHeap()->getEventLog());
+		}
+		else
+		{
+			m_animator.replay(m_layout, m_levelManager->getTree()->getEventLog());
+		}
 	}
 	else if (actionId == PANEL_ACT_IDENTIFY_LR)
 	{
@@ -380,13 +485,15 @@ void GameplayScreen::executePanelAction(int actionId)
 
 void GameplayScreen::executeToolbarButton(int btnIndex)
 {
+	bool isHeap = m_levelManager->isCurrentLevelHeap();
 	if (btnIndex == 0) // UNDO (Z)
 	{
 		executePanelAction(PANEL_ACT_UNDO);
 	}
 	else if (btnIndex == 1) // REPLAY
 	{
-		m_animator.replay(m_layout, m_levelManager->getTree()->getEventLog());
+		if (isHeap) m_heapAnimator.replay(m_levelManager->getHeap()->getEventLog());
+		else m_animator.replay(m_layout, m_levelManager->getTree()->getEventLog());
 	}
 	else if (btnIndex == 2) // RESET
 	{
@@ -402,25 +509,29 @@ void GameplayScreen::executeToolbarButton(int btnIndex)
 	}
 	else if (btnIndex == 4) // PLAY/PAUSE
 	{
-		m_animator.togglePause();
+		if (isHeap) m_heapAnimator.togglePause();
+		else m_animator.togglePause();
 	}
 	else if (btnIndex == 5) // < STEP
 	{
-		m_animator.stepBackward(m_levelManager->getTree()->getEventLog());
+		if (isHeap) m_heapAnimator.stepBackward(m_levelManager->getHeap()->getEventLog());
+		else m_animator.stepBackward(m_levelManager->getTree()->getEventLog());
 	}
 	else if (btnIndex == 6) // STEP >
 	{
-		m_animator.stepForward(m_levelManager->getTree()->getEventLog());
+		if (isHeap) m_heapAnimator.stepForward(m_levelManager->getHeap()->getEventLog());
+		else m_animator.stepForward(m_levelManager->getTree()->getEventLog());
 	}
 	else if (btnIndex == 7) // SPEED cycle (0.5x -> 1.0x -> 2.0x -> 3.0x)
 	{
-		float cur = m_animator.getPlaybackSpeed();
+		float cur = isHeap ? m_heapAnimator.getPlaybackSpeed() : m_animator.getPlaybackSpeed();
 		float next = 1.0f;
 		if (cur < 0.75f) next = 1.0f;
 		else if (cur < 1.5f) next = 2.0f;
 		else if (cur < 2.5f) next = 3.0f;
 		else next = 0.5f;
 		m_animator.setPlaybackSpeed(next);
+		m_heapAnimator.setPlaybackSpeed(next);
 	}
 }
 
@@ -462,12 +573,28 @@ void GameplayScreen::update(float dt)
 		fitTreeToView();
 	}
 
-	m_animator.update(dt, m_levelManager->getTree()->getEventLog());
+	if (m_levelManager->isCurrentLevelHeap())
+	{
+		m_heapAnimator.update(dt, m_levelManager->getHeap()->getEventLog());
+		m_heapLayout.computeLayout(
+			m_heapAnimator.getDisplayValues(),
+			m_heapAnimator.getDisplayTotalSize(),
+			m_heapAnimator.getDisplayHeapSize(),
+			640.0f, 185.0f, 760.0f);
+	}
+	else
+	{
+		m_animator.update(dt, m_levelManager->getTree()->getEventLog());
+	}
 
 	// Check win / lose transitions — reuse existing ResultScreen for both win and fail states
 	if (m_levelManager->isLevelWon())
 	{
-		m_endDelayTimer += dt;
+		// Wait for heap sort animation to finish playing before transitioning on Act 4 win
+		if (!m_levelManager->isCurrentLevelHeap() || !m_heapAnimator.isAnimating())
+		{
+			m_endDelayTimer += dt;
+		}
 		if (m_endDelayTimer >= 0.95f)
 		{
 			const ScoreSystem& sc = m_levelManager->getScoreSystem();
@@ -480,6 +607,9 @@ void GameplayScreen::update(float dt)
 			int nextId = m_levelManager->getNextLevelId();
 			bool isEndless = (def != nullptr && def->mode == LEVEL_MODE_ENDLESS);
 			string lvlName = def != nullptr ? def->name : "ACT 3 LEVEL";
+			string sortedArr = (m_levelManager->isCurrentLevelHeap() && m_levelManager->getHeap()->getSortedCount() > 0)
+				? m_levelManager->getSortedArrayString() : "";
+			string badge = m_levelManager->hasFinalVaultBadge() ? "Final Vault Unlocked" : "";
 
 			if (m_campaignScreen != nullptr && def != nullptr)
 			{
@@ -488,7 +618,8 @@ void GameplayScreen::update(float dt)
 			if (m_resultScreen != nullptr)
 			{
 				m_resultScreen->setResult(score, steps, opt, stars, lvlName.c_str(), penalties,
-					true, curId, nextId, isEndless, this);
+					true, curId, nextId, isEndless, this,
+					sortedArr.c_str(), badge.c_str());
 			}
 			m_nextScreen = ScreenID::RESULT;
 		}
@@ -605,7 +736,14 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 		if (m_isDraggingScrubber)
 		{
 			float p = (screenPos.x - m_scrubberX) / m_scrubberW;
-			m_animator.setScrubberProgress(p, m_levelManager->getTree()->getEventLog());
+			if (m_levelManager->isCurrentLevelHeap())
+			{
+				m_heapAnimator.setScrubberProgress(p, m_levelManager->getHeap()->getEventLog());
+			}
+			else
+			{
+				m_animator.setScrubberProgress(p, m_levelManager->getTree()->getEventLog());
+			}
 			return;
 		}
 
@@ -624,7 +762,16 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 		}
 		else
 		{
-			m_hoveredNodeId = m_layout.hitTestNode(worldPos.x, worldPos.y);
+			if (m_levelManager->isCurrentLevelHeap())
+			{
+				m_hoveredHeapIndex = m_heapLayout.hitTestAny(worldPos.x, worldPos.y);
+				m_hoveredNodeId = 0;
+			}
+			else
+			{
+				m_hoveredNodeId = m_layout.hitTestNode(worldPos.x, worldPos.y);
+				m_hoveredHeapIndex = -1;
+			}
 		}
 	}
 	else if (event.type == sf::Event::MouseButtonPressed)
@@ -666,7 +813,14 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 			{
 				m_isDraggingScrubber = true;
 				float p = (screenPos.x - m_scrubberX) / m_scrubberW;
-				m_animator.setScrubberProgress(p, m_levelManager->getTree()->getEventLog());
+				if (m_levelManager->isCurrentLevelHeap())
+				{
+					m_heapAnimator.setScrubberProgress(p, m_levelManager->getHeap()->getEventLog());
+				}
+				else
+				{
+					m_animator.setScrubberProgress(p, m_levelManager->getTree()->getEventLog());
+				}
 				return;
 			}
 
@@ -679,8 +833,25 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 				return;
 			}
 
-			// 5. Tree canvas click / drag start (Part 2.3 & 4.2)
+			// 5. Tree / Heap canvas click / drag start
 			sf::Vector2f worldPos = window.mapPixelToCoords(sf::Vector2i(event.mouseButton.x, event.mouseButton.y), m_treeView);
+			if (m_levelManager->isCurrentLevelHeap())
+			{
+				int hitIdx = m_heapLayout.hitTestAny(worldPos.x, worldPos.y);
+				if (hitIdx >= 0)
+				{
+					m_levelManager->handleHeapIndexClick(hitIdx);
+				}
+				else
+				{
+					m_levelManager->setHeapSelectedIndex(-1);
+					m_isPanning = true;
+					m_panStartMouse = sf::Vector2i(event.mouseButton.x, event.mouseButton.y);
+					m_panStartCenter = m_treeView.getCenter();
+				}
+				return;
+			}
+
 			int hitNode = m_layout.hitTestNode(worldPos.x, worldPos.y);
 			m_selectedNodeId = hitNode;
 			if (hitNode != 0)
@@ -796,6 +967,11 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 		else if (event.key.code == sf::Keyboard::Num5) startCampaignLevel(14); // 3.4B
 		else if (event.key.code == sf::Keyboard::Num6) startCampaignLevel(15); // 3.5 Boss
 		else if (event.key.code == sf::Keyboard::Num7) startCampaignLevel(99); // Endless
+		else if (event.key.code == sf::Keyboard::F1) startCampaignLevel(20); // 4.1
+		else if (event.key.code == sf::Keyboard::F2) startCampaignLevel(21); // 4.2
+		else if (event.key.code == sf::Keyboard::F3) startCampaignLevel(22); // 4.3
+		else if (event.key.code == sf::Keyboard::F4) startCampaignLevel(23); // 4.4
+		else if (event.key.code == sf::Keyboard::F5) startCampaignLevel(24); // 4.5 Boss
 	}
 }
 
@@ -817,31 +993,29 @@ void GameplayScreen::drawHUD(sf::RenderWindow& window)
 	txt.setFont(m_font);
 
 	// Level name
+	bool isHeap = m_levelManager->isCurrentLevelHeap();
 	txt.setCharacterSize(GameFonts::scaleFont(20u));
 	txt.setStyle(sf::Text::Bold);
 	txt.setFillColor(sf::Color(250, 156, 223));
-	txt.setString(def != nullptr ? def->name : "ACT 3 - THE ARCHITECT'S WING");
+	string hudTitle = def != nullptr
+		? (isHeap ? ("ACT 4 - THE HEAP FORTRESS  |  " + def->name) : def->name)
+		: "ACT 3 - THE ARCHITECT'S WING";
+	txt.setString(hudTitle);
 	txt.setPosition(20.0f, 10.0f);
 	window.draw(txt);
 
-	const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
-	txt.setFont(bodyFont != nullptr ? *bodyFont : m_font);
-
-	// Objective
-	txt.setCharacterSize(GameFonts::scaleFont(13u));
-	txt.setStyle(sf::Text::Regular);
-	txt.setFillColor(sf::Color(195, 210, 245));
-	txt.setString(def != nullptr ? ("Objective: " + def->objective) : "");
-	txt.setPosition(20.0f, 46.0f);
-	window.draw(txt);
+	// Objective (GartuxGrid letters + clean fallback digits/punctuation)
+	if (def != nullptr)
+	{
+		GameFonts::drawGartuxText(window, "Objective: " + def->objective,
+			20.0f, 46.0f, GameFonts::scaleFont(13u),
+			sf::Color(195, 210, 245), sf::Text::Regular, m_font, false, false);
+	}
 
 	// Status message bar
-	txt.setCharacterSize(GameFonts::scaleFont(14u));
-	txt.setStyle(sf::Text::Bold);
-	txt.setFillColor(sf::Color(255, 220, 95));
-	txt.setString(m_levelManager->getStatusMessage());
-	txt.setPosition(20.0f, 76.0f);
-	window.draw(txt);
+	GameFonts::drawGartuxText(window, m_levelManager->getStatusMessage(),
+		20.0f, 76.0f, GameFonts::scaleFont(14u),
+		sf::Color(255, 220, 95), sf::Text::Bold, m_font, false, false);
 
 	// Alarm Meter (top-right area)
 	float meterW = 350.0f;
@@ -869,23 +1043,16 @@ void GameplayScreen::drawHUD(sf::RenderWindow& window)
 	meterFill.setFillColor(meterCol);
 	window.draw(meterFill);
 
-	const sf::Font* manlineFont = GameFonts::manlineSlabsFont();
-	txt.setFont(manlineFont != nullptr ? *manlineFont : m_font);
-	txt.setCharacterSize(GameFonts::scaleFont(11u));
-	txt.setStyle(sf::Text::Bold);
-	txt.setFillColor(sf::Color::White);
-	txt.setString("ALARM: " + to_string(steps) + " / " + to_string(cap) + " (Opt: " + to_string(opt) + ")");
-	txt.setPosition(meterX + 10.0f, meterY + 4.0f);
-	window.draw(txt);
+	GameFonts::drawGartuxText(window,
+		"ALARM: " + to_string(steps) + " / " + to_string(cap) + " (Opt: " + to_string(opt) + ")",
+		meterX + 10.0f, meterY + 5.0f, GameFonts::scaleFont(11u),
+		sf::Color::White, sf::Text::Bold, m_font, false, false);
 
 	// Score & Stars preview
-	txt.setCharacterSize(GameFonts::scaleFont(14u));
-	txt.setFillColor(sf::Color(255, 215, 75));
-	txt.setString("SCORE: " + to_string(sc.calculateScore()) + "   STARS: " + to_string(sc.calculateStars()) + "/3");
-	txt.setPosition(meterX, meterY + 38.0f);
-	window.draw(txt);
-
-	txt.setFont(bodyFont != nullptr ? *bodyFont : m_font);
+	GameFonts::drawGartuxText(window,
+		"SCORE: " + to_string(sc.calculateScore()) + "   STARS: " + to_string(sc.calculateStars()) + "/3",
+		meterX, meterY + 38.0f, GameFonts::scaleFont(14u),
+		sf::Color(255, 215, 75), sf::Text::Bold, m_font, false, false);
 
 	// Duplicate Rejected visible banner
 	if (m_levelManager->wasDuplicateRejected())
@@ -898,11 +1065,10 @@ void GameplayScreen::drawHUD(sf::RenderWindow& window)
 		dupBanner.setOutlineColor(sf::Color(255, 190, 190));
 		window.draw(dupBanner);
 
-		txt.setCharacterSize(GameFonts::scaleFont(13u));
-		txt.setFillColor(sf::Color::White);
-		txt.setString("DUPLICATE REJECTED: Key " + to_string(m_levelManager->getLastRejectedKey()) + " already exists!");
-		txt.setPosition(m_windowSize.x * 0.5f - bannerW * 0.5f + 16.0f, m_hudHeight + 14.0f);
-		window.draw(txt);
+		GameFonts::drawGartuxText(window,
+			"DUPLICATE REJECTED: Key " + to_string(m_levelManager->getLastRejectedKey()) + " already exists!",
+			m_windowSize.x * 0.5f - bannerW * 0.5f + 16.0f, m_hudHeight + 14.0f,
+			GameFonts::scaleFont(13u), sf::Color::White, sf::Text::Bold, m_font, false, false);
 	}
 
 	// Hint banner
@@ -918,28 +1084,29 @@ void GameplayScreen::drawHUD(sf::RenderWindow& window)
 		hintBanner.setOutlineColor(sf::Color(255, 215, 80));
 		window.draw(hintBanner);
 
-		txt.setFont(bodyFont != nullptr ? *bodyFont : m_font);
-		txt.setCharacterSize(GameFonts::scaleFont(13u));
-		txt.setFillColor(sf::Color(255, 230, 130));
-		txt.setString("HINT (-1 Star Cap): " + def->hint);
-		txt.setPosition(hintX + 12.0f, m_hudHeight + 14.0f);
-		window.draw(txt);
+		GameFonts::drawGartuxText(window,
+			"HINT (-1 Star Cap): " + def->hint,
+			hintX + 12.0f, m_hudHeight + 14.0f,
+			GameFonts::scaleFont(13u), sf::Color(255, 230, 130), sf::Text::Regular, m_font, false, false);
 	}
 }
 
 void GameplayScreen::drawEventLogPanel(sf::RenderWindow& window)
 {
-	const EventLog& log = m_levelManager->getTree()->getEventLog();
+	bool isHeap = m_levelManager->isCurrentLevelHeap();
 	const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
-	const sf::Font& logFont = (bodyFont != nullptr) ? *bodyFont : m_font;
+	const sf::Font& subFont = (bodyFont != nullptr) ? *bodyFont : m_font;
 
-	const unsigned int eventFontSize = 18u; // 1.5x larger than original 12u
+	const unsigned int eventFontSize = isHeap ? 15u : 18u;
 	const float rowStep = 26.0f;
 	float panelY = m_opPanelY;
 	float panelH = m_opPanelH;
 
-	int count = log.getCount();
-	int activeIdx = m_animator.getCurrentEventIndex();
+	const EventLog& treeLog = m_levelManager->getTree()->getEventLog();
+	const HeapEventLog& heapLog = m_levelManager->getHeap()->getEventLog();
+
+	int count = isHeap ? heapLog.getCount() : treeLog.getCount();
+	int activeIdx = isHeap ? m_heapAnimator.getCurrentEventIndex() : m_animator.getCurrentEventIndex();
 	int maxLines = static_cast<int>((panelH - 78.0f) / rowStep);
 	if (maxLines < 1) maxLines = 1;
 	int startIdx = 0;
@@ -950,18 +1117,26 @@ void GameplayScreen::drawEventLogPanel(sf::RenderWindow& window)
 		if (startIdx + maxLines > count) startIdx = count - maxLines;
 	}
 
-	// Ensure panel is wide enough so no visible event line clips at the larger font size
+	// Ensure panel is wide enough so no visible event line clips
 	float panelW = 420.0f;
 	if (m_fontLoaded)
 	{
-		sf::Text measureTxt("", logFont, eventFontSize);
-		measureTxt.setStyle(sf::Text::Bold);
 		for (int i = startIdx; i < count && (i - startIdx) < maxLines; i++)
 		{
-			const AVLTreeEvent* ev = log.getEvent(i);
-			if (ev == nullptr) continue;
-			measureTxt.setString(to_string(i + 1) + ". " + m_animator.formatEventDescription(ev, m_layout));
-			float neededW = measureTxt.getLocalBounds().width + 32.0f;
+			string lineStr = "";
+			if (isHeap)
+			{
+				const HeapEvent* hev = heapLog.getEvent(i);
+				if (hev == nullptr) continue;
+				lineStr = to_string(i + 1) + ". " + m_heapAnimator.formatEventDescription(hev);
+			}
+			else
+			{
+				const AVLTreeEvent* ev = treeLog.getEvent(i);
+				if (ev == nullptr) continue;
+				lineStr = to_string(i + 1) + ". " + m_animator.formatEventDescription(ev, m_layout);
+			}
+			float neededW = GameFonts::measureGartuxText(lineStr, eventFontSize, sf::Text::Bold, m_font).x + 32.0f;
 			if (neededW > panelW) panelW = neededW;
 		}
 		float maxAllowedW = m_windowSize.x * 0.36f;
@@ -980,29 +1155,42 @@ void GameplayScreen::drawEventLogPanel(sf::RenderWindow& window)
 	if (!m_fontLoaded) return;
 
 	sf::Text txt;
-	txt.setFont(logFont);
+	txt.setFont(subFont);
 	txt.setCharacterSize(GameFonts::scaleFont(14u));
 	txt.setStyle(sf::Text::Bold);
 	txt.setFillColor(sf::Color(250, 156, 223));
-	txt.setString("EVENT LOG (" + to_string(log.getCount()) + ")");
+	txt.setString("EVENT LOG (" + to_string(count) + ")");
 	txt.setPosition(panelX + 14.0f, panelY + 10.0f);
 	window.draw(txt);
 
-	txt.setFont(logFont);
-	txt.setCharacterSize(GameFonts::scaleFont(11u));
-	txt.setStyle(sf::Text::Regular);
-	int dropped = log.getDroppedCount();
-	txt.setFillColor(dropped == 0 ? sf::Color(130, 225, 160) : sf::Color(255, 90, 90));
-	txt.setString("Dropped: " + to_string(dropped) +
-		" | Last Rot: " + m_levelManager->getTree()->rotationName(m_levelManager->getTree()->getLastRotation()));
-	txt.setPosition(panelX + 14.0f, panelY + 38.0f);
-	window.draw(txt);
+	int dropped = isHeap ? heapLog.getDroppedCount() : treeLog.getDroppedCount();
+	sf::Color dropCol = (dropped == 0) ? sf::Color(130, 225, 160) : sf::Color(255, 90, 90);
+	string summaryStr = isHeap
+		? ("Dropped: " + to_string(dropped) +
+			" | HeapSize: " + to_string(m_levelManager->getHeap()->getHeapSize()) +
+			" | Sorted: " + to_string(m_levelManager->getHeap()->getSortedCount()))
+		: ("Dropped: " + to_string(dropped) +
+			" | Last Rot: " + m_levelManager->getTree()->rotationName(m_levelManager->getTree()->getLastRotation()));
+	GameFonts::drawGartuxText(window, summaryStr,
+		panelX + 14.0f, panelY + 38.0f, GameFonts::scaleFont(11u),
+		dropCol, sf::Text::Regular, m_font, false, false);
 
 	float rowY = panelY + 66.0f;
 	for (int i = startIdx; i < count && (i - startIdx) < maxLines; i++)
 	{
-		const AVLTreeEvent* ev = log.getEvent(i);
-		if (ev == nullptr) continue;
+		string desc = "";
+		if (isHeap)
+		{
+			const HeapEvent* hev = heapLog.getEvent(i);
+			if (hev == nullptr) continue;
+			desc = m_heapAnimator.formatEventDescription(hev);
+		}
+		else
+		{
+			const AVLTreeEvent* ev = treeLog.getEvent(i);
+			if (ev == nullptr) continue;
+			desc = m_animator.formatEventDescription(ev, m_layout);
+		}
 
 		bool isCurrent = (i == activeIdx);
 		if (isCurrent)
@@ -1013,12 +1201,10 @@ void GameplayScreen::drawEventLogPanel(sf::RenderWindow& window)
 			window.draw(hi);
 		}
 
-		txt.setCharacterSize(eventFontSize);
-		txt.setStyle(isCurrent ? sf::Text::Bold : sf::Text::Regular);
-		txt.setFillColor(isCurrent ? sf::Color(120, 225, 255) : sf::Color(210, 220, 245));
-		txt.setString(to_string(i + 1) + ". " + m_animator.formatEventDescription(ev, m_layout));
-		txt.setPosition(panelX + 14.0f, rowY);
-		window.draw(txt);
+		GameFonts::drawGartuxText(window, to_string(i + 1) + ". " + desc,
+			panelX + 14.0f, rowY, eventFontSize,
+			isCurrent ? sf::Color(120, 225, 255) : sf::Color(210, 220, 245),
+			isCurrent ? sf::Text::Bold : sf::Text::Regular, m_font, false, false);
 		rowY += rowStep;
 	}
 }
@@ -1036,41 +1222,67 @@ void GameplayScreen::drawToolbar(sf::RenderWindow& window)
 	if (!m_fontLoaded) return;
 
 	sf::Text txt;
-	const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
+	const sf::Font* smallFont = GameFonts::gartuxGridFont();
+	const sf::Font* bodyFont = (smallFont != nullptr) ? smallFont : GameFonts::manlineSlabsFont();
 	txt.setFont(bodyFont != nullptr ? *bodyFont : m_font);
-	sf::RectangleShape btnRect;
 
 	for (int i = 0; i < MAX_TOOLBAR_BUTTONS; i++)
 	{
 		bool hov = (m_hoveredToolBtn == i);
-		btnRect.setSize(sf::Vector2f(m_toolBtnW[i], m_toolBtnH[i]));
-		btnRect.setPosition(m_toolBtnX[i], m_toolBtnY[i]);
-		btnRect.setFillColor(hov ? sf::Color(170, 85, 195, 240) : sf::Color(65, 45, 105, 225));
-		btnRect.setOutlineThickness(1.6f);
-		btnRect.setOutlineColor(hov ? sf::Color(255, 235, 250) : sf::Color(195, 130, 215, 185));
-		window.draw(btnRect);
+		float bx = m_toolBtnX[i];
+		float by = m_toolBtnY[i];
+		float bw = m_toolBtnW[i];
+		float bh = m_toolBtnH[i];
+		float br = bh * 0.5f;
 
+		sf::Color fillL = hov ? sf::Color(168, 82, 198, 212) : sf::Color(68, 46, 114, 158);
+		sf::Color fillR = hov ? sf::Color(225, 114, 215, 222) : sf::Color(46, 36, 86, 178);
+		sf::Color outL  = hov ? sf::Color(245, 200, 90, 245) : sf::Color(215, 145, 232, 190);
+		sf::Color outR  = hov ? sf::Color(255, 238, 250, 245) : sf::Color(175, 125, 215, 175);
+
+		if (hov)
+		{
+			UIProcedural::buildRoundedRectangleOutline(m_toolBtnGlowVA,
+				bx - 3.5f, by - 3.5f, bw + 7.0f, bh + 7.0f, br + 3.5f, 4.5f,
+				sf::Color(250, 156, 223, 76), sf::Color(245, 200, 90, 76), 10);
+			window.draw(m_toolBtnGlowVA);
+		}
+
+		// Frosted glass pill body
+		UIProcedural::buildRoundedRectangle(m_toolBtnBodyVA, bx, by, bw, bh, br, fillL, fillR, 10);
+		window.draw(m_toolBtnBodyVA);
+
+		// Upper glass sheen highlight
+		float sheenH = bh * 0.44f;
+		sf::Uint8 sheenA = hov ? 50u : 34u;
+		UIProcedural::buildRoundedRectangle(m_toolBtnSheenVA,
+			bx + 2.0f, by + 1.5f, bw - 4.0f, sheenH, sheenH * 0.5f,
+			sf::Color(255, 248, 255, sheenA), sf::Color(255, 248, 255, static_cast<sf::Uint8>(sheenA / 3u)), 10);
+		window.draw(m_toolBtnSheenVA);
+
+		// Crisp glowing rounded border
+		UIProcedural::buildRoundedRectangleOutline(m_toolBtnOutlineVA,
+			bx, by, bw, bh, br, hov ? 2.0f : 1.4f, outL, outR, 10);
+		window.draw(m_toolBtnOutlineVA);
+
+		bool isHeap = m_levelManager->isCurrentLevelHeap();
 		string label = m_toolBtnLabels[i];
 		if (i == 4)
 		{
-			label = m_animator.isPaused() ? "PLAY (SPC)" : "PAUSE (SPC)";
+			bool isPausedNow = isHeap ? m_heapAnimator.isPaused() : m_animator.isPaused();
+			label = isPausedNow ? "PLAY (SPC)" : "PAUSE (SPC)";
 		}
 		else if (i == 7)
 		{
-			int spdTen = static_cast<int>(m_animator.getPlaybackSpeed() * 10.0f + 0.5f);
+			float spd = isHeap ? m_heapAnimator.getPlaybackSpeed() : m_animator.getPlaybackSpeed();
+			int spdTen = static_cast<int>(spd * 10.0f + 0.5f);
 			label = "SPD " + to_string(spdTen / 10) + "." + to_string(spdTen % 10) + "x";
 		}
 
-		txt.setCharacterSize(GameFonts::scaleFont(11u));
-		txt.setStyle(sf::Text::Bold);
-		txt.setFillColor(sf::Color::White);
-		txt.setString(label);
-		sf::FloatRect b = txt.getLocalBounds();
-		txt.setOrigin(b.left + b.width * 0.5f, b.top + b.height * 0.5f);
-		txt.setPosition(m_toolBtnX[i] + m_toolBtnW[i] * 0.5f, m_toolBtnY[i] + m_toolBtnH[i] * 0.5f);
-		window.draw(txt);
+		GameFonts::drawGartuxText(window, label,
+			bx + bw * 0.5f, by + bh * 0.5f, GameFonts::scaleFont(11u),
+			sf::Color::White, sf::Text::Bold, m_font, true, true);
 	}
-	txt.setOrigin(0.0f, 0.0f);
 
 	// Scrubber bar
 	sf::RectangleShape scrubBg(sf::Vector2f(m_scrubberW, m_scrubberH));
@@ -1080,17 +1292,17 @@ void GameplayScreen::drawToolbar(sf::RenderWindow& window)
 	scrubBg.setOutlineColor(sf::Color(170, 185, 230, 185));
 	window.draw(scrubBg);
 
-	float prog = m_animator.getScrubberProgress();
+	float prog = m_levelManager->isCurrentLevelHeap()
+		? m_heapAnimator.getScrubberProgress()
+		: m_animator.getScrubberProgress();
 	sf::RectangleShape scrubFill(sf::Vector2f(m_scrubberW * prog, m_scrubberH));
 	scrubFill.setPosition(m_scrubberX, m_scrubberY);
 	scrubFill.setFillColor(sf::Color(250, 156, 223, 235));
 	window.draw(scrubFill);
 
-	txt.setCharacterSize(GameFonts::scaleFont(10u));
-	txt.setFillColor(sf::Color(195, 210, 245));
-	txt.setString("SCRUBBER / REPLAY BAR (Drag to scrub events)");
-	txt.setPosition(m_scrubberX, m_scrubberY - 19.0f);
-	window.draw(txt);
+	GameFonts::drawGartuxText(window, "SCRUBBER / REPLAY BAR (Drag to scrub events)",
+		m_scrubberX, m_scrubberY - 19.0f, GameFonts::scaleFont(10u),
+		sf::Color(195, 210, 245), sf::Text::Regular, m_font, false, false);
 }
 
 void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
@@ -1101,8 +1313,10 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 	int mode = (def != nullptr) ? def->mode : LEVEL_MODE_BADGES;
 	string levelTitle = (def != nullptr && !def->name.empty()) ? def->name : "ACT 3 - THE ARCHITECT'S WING";
 
-	const sf::Font* bodyFontPtr = GameFonts::manlineSlabsFont();
-	const sf::Font& bodyFont = (bodyFontPtr != nullptr) ? *bodyFontPtr : m_font;
+	const sf::Font* titleFontPtr = GameFonts::titleFont();
+	const sf::Font& titleFont = (titleFontPtr != nullptr) ? *titleFontPtr : m_font;
+	const sf::Font* subtitleFontPtr = GameFonts::manlineSlabsFont();
+	const sf::Font& subtitleFont = (subtitleFontPtr != nullptr) ? *subtitleFontPtr : m_font;
 
 	float cx = m_popupCardX;
 	float cy = m_popupCardY;
@@ -1133,8 +1347,8 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 
 	float centerX = cx + cw * 0.5f;
 
-	// Main Heading ("HOW TO PLAY") in SuperShiny title font
-	sf::Text heading("HOW TO PLAY", m_font, GameFonts::scaleFont(30u));
+	// Subheading ("HOW TO PLAY") in ManlineSlabs
+	sf::Text heading("HOW TO PLAY", subtitleFont, GameFonts::scaleFont(30u));
 	heading.setStyle(sf::Text::Bold);
 	heading.setFillColor(sf::Color(250, 156, 223, 255));
 	sf::FloatRect hb = heading.getLocalBounds();
@@ -1143,7 +1357,7 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 	window.draw(heading);
 
 	// Level Name Subtitle in vault gold
-	sf::Text sub(levelTitle, bodyFont, GameFonts::scaleFont(17u));
+	sf::Text sub(levelTitle, subtitleFont, GameFonts::scaleFont(17u));
 	sub.setStyle(sf::Text::Bold);
 	sub.setFillColor(sf::Color(255, 215, 75, 255));
 	sf::FloatRect sb = sub.getLocalBounds();
@@ -1170,7 +1384,7 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 	missionBox.setOutlineColor(sf::Color(140, 66, 157, 255));
 	window.draw(missionBox);
 
-	sf::Text secHdr("MISSION INSTRUCTIONS", bodyFont, GameFonts::scaleFont(14u));
+	sf::Text secHdr("MISSION INSTRUCTIONS", subtitleFont, GameFonts::scaleFont(14u));
 	secHdr.setStyle(sf::Text::Bold);
 	secHdr.setFillColor(sf::Color(250, 156, 223, 255));
 	secHdr.setPosition(boxX + 20.0f, missionBoxY + 14.0f);
@@ -1212,6 +1426,41 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 		missionLines[2] = "- Compare target index with (left->size + 1) and click each room on the path.";
 		missionLines[3] = "- Between waves, the Boss mutates the vault and validates sizes after rotations!";
 	}
+	else if (mode == LEVEL_MODE_HEAP_BUILD)
+	{
+		missionLines[0] = "- Build a valid Max Heap: every parent must be >= both of its children.";
+		missionLines[1] = "- Click a red violating parent [!] and its LARGER child (Tree or Array) to swap.";
+		missionLines[2] = "- Both Heap Tree View and Array View stay synchronised on every swap.";
+		missionLines[3] = "- Invalid swaps (non-parent-child or wrong child) add +1 Alarm penalty!";
+	}
+	else if (mode == LEVEL_MODE_HEAP_REPAIR)
+	{
+		missionLines[0] = "- Repair the deliberately disturbed Max Heap using sift-up and sift-down.";
+		missionLines[1] = "- Stage 1: Sift the oversized leaf UP toward the root. Stage 2: Sift root DOWN.";
+		missionLines[2] = "- Click parent-child pairs to swap manually, or select the faulty node + Heapify.";
+		missionLines[3] = "- Invalid swaps or unnecessary Heapify calls trigger +1 Alarm penalty!";
+	}
+	else if (mode == LEVEL_MODE_HEAP_EXTRACT)
+	{
+		missionLines[0] = "- Click Extract Max to swap the root [MAX] into the gold SORTED REGION.";
+		missionLines[1] = "- After each extraction, the active heap shrinks by 1 and must be repaired!";
+		missionLines[2] = "- Restore the Max Heap property via swaps or Heapify BEFORE extracting again.";
+		missionLines[3] = "- Attempting an invalid extraction while violations exist adds +1 Alarm!";
+	}
+	else if (mode == LEVEL_MODE_HEAP_RACE)
+	{
+		missionLines[0] = "- Beat the alarm! Build the Max Heap and complete 5 Extract + Heapify rounds.";
+		missionLines[1] = "- Every valid swap or extraction costs 1 step; avoid wasted moves!";
+		missionLines[2] = "- Watch the Active Heap shrink as extracted maxima fill the Sorted Region.";
+		missionLines[3] = "- Invalid swaps or invalid extractions raise the Alarm Meter by +1 step!";
+	}
+	else if (mode == LEVEL_MODE_HEAP_BOSS)
+	{
+		missionLines[0] = "- FINAL VAULT BOSS: Execute the complete Heap Sort workflow independently!";
+		missionLines[1] = "- Phase 1: Build a valid Max Heap. Phase 2: Repeatedly Extract Max & repair.";
+		missionLines[2] = "- The final vault unlocks ONLY when the entire array is sorted ascending.";
+		missionLines[3] = "- Complete it within the alarm limit to earn the 'Final Vault Unlocked' badge!";
+	}
 	else
 	{
 		missionLines[0] = "- Survive an accelerating stream of mixed AVL insertions and deletions.";
@@ -1220,14 +1469,12 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 		missionLines[3] = "- Your survival time and score are saved to the Leaderboard when the run ends!";
 	}
 
-	sf::Text bullet("", bodyFont, GameFonts::scaleFont(14u));
-	bullet.setStyle(sf::Text::Regular);
-	bullet.setFillColor(sf::Color(232, 238, 255, 255));
 	for (int i = 0; i < 4; i++)
 	{
-		bullet.setString(missionLines[i]);
-		bullet.setPosition(boxX + 20.0f, missionBoxY + 48.0f + static_cast<float>(i) * 38.0f);
-		window.draw(bullet);
+		GameFonts::drawGartuxText(window, missionLines[i], boxX + 20.0f,
+			missionBoxY + 48.0f + static_cast<float>(i) * 38.0f,
+			GameFonts::scaleFont(14u), sf::Color(232, 238, 255, 255),
+			sf::Text::Regular, m_font);
 	}
 
 	// Controls & Alarm box (fully opaque deep navy)
@@ -1251,13 +1498,12 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 		"- Wheel: Zoom  |  Drag Background: Pan  |  F: Fit  |  Z: Undo  |  H: Hint",
 		"- Space: Play/Pause  |  Left/Right: Step Events  |  ESC: Pause Menu"
 	};
-	bullet.setCharacterSize(GameFonts::scaleFont(13u));
-	bullet.setFillColor(sf::Color(210, 222, 248, 255));
 	for (int i = 0; i < 3; i++)
 	{
-		bullet.setString(ctrlLines[i]);
-		bullet.setPosition(boxX + 20.0f, ctrlBoxY + 46.0f + static_cast<float>(i) * 33.0f);
-		window.draw(bullet);
+		GameFonts::drawGartuxText(window, ctrlLines[i], boxX + 20.0f,
+			ctrlBoxY + 46.0f + static_cast<float>(i) * 33.0f,
+			GameFonts::scaleFont(13u), sf::Color(210, 222, 248, 255),
+			sf::Text::Regular, m_font);
 	}
 
 	// GOT IT! pill button (fully opaque theme gradient)
@@ -1286,13 +1532,8 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 	window.draw(btnBodyVA);
 	window.draw(btnOutlineVA);
 
-	sf::Text btnLabel("GOT IT!", bodyFont, GameFonts::scaleFont(18u));
-	btnLabel.setStyle(sf::Text::Bold);
-	btnLabel.setFillColor(sf::Color::White);
-	sf::FloatRect bb = btnLabel.getLocalBounds();
-	btnLabel.setOrigin(bb.left + bb.width * 0.5f, bb.top + bb.height * 0.5f);
-	btnLabel.setPosition(bx + bw * 0.5f, by + bh * 0.5f);
-	window.draw(btnLabel);
+	GameFonts::drawGartuxText(window, "GOT IT!", bx + bw * 0.5f, by + bh * 0.5f,
+		GameFonts::scaleFont(18u), sf::Color::White, sf::Text::Bold, m_font, true, true);
 }
 
 void GameplayScreen::draw(sf::RenderWindow& window)
@@ -1312,12 +1553,22 @@ void GameplayScreen::draw(sf::RenderWindow& window)
 		window.draw(dim);
 	}
 
-	// Draw Tree Canvas in world space
+	// Draw Tree / Heap Canvas in world space
 	window.setView(m_treeView);
 	if (m_fontLoaded)
 	{
-		m_renderer.drawTree(window, m_font, m_layout, m_animator, m_levelManager,
-			m_selectedNodeId, m_hoveredNodeId, m_isDraggingNode, m_draggedNodeId, m_dragCurrentWorldPos);
+		if (m_levelManager->isCurrentLevelHeap())
+		{
+			m_renderer.drawHeap(window, m_font, m_heapLayout, m_heapAnimator,
+				m_levelManager->getHeapSelectedIndex(),
+				m_hoveredHeapIndex,
+				m_levelManager->getRecommendedHeapIndex());
+		}
+		else
+		{
+			m_renderer.drawTree(window, m_font, m_layout, m_animator, m_levelManager,
+				m_selectedNodeId, m_hoveredNodeId, m_isDraggingNode, m_draggedNodeId, m_dragCurrentWorldPos);
+		}
 	}
 	window.setView(window.getDefaultView());
 
@@ -1332,10 +1583,18 @@ void GameplayScreen::draw(sf::RenderWindow& window)
 	drawToolbar(window);
 
 	// Hover tooltip (WormholeTypewriter font)
-	if (m_fontLoaded && m_hoveredNodeId > 0 && !m_isDraggingNode && !m_isPaused && !m_showInstructionPopup)
+	if (m_fontLoaded && !m_isDraggingNode && !m_isPaused && !m_showInstructionPopup)
 	{
-		const NodeVisualLayout* hov = m_layout.findNodeById(m_hoveredNodeId);
-		m_renderer.drawHoverTooltip(window, m_font, hov, m_lastMouseScreenPos, m_windowSize);
+		if (m_levelManager->isCurrentLevelHeap() && m_hoveredHeapIndex >= 0)
+		{
+			m_renderer.drawHeapHoverTooltip(window, m_font, m_heapLayout, m_hoveredHeapIndex,
+				m_lastMouseScreenPos, m_windowSize);
+		}
+		else if (!m_levelManager->isCurrentLevelHeap() && m_hoveredNodeId > 0)
+		{
+			const NodeVisualLayout* hov = m_layout.findNodeById(m_hoveredNodeId);
+			m_renderer.drawHoverTooltip(window, m_font, hov, m_lastMouseScreenPos, m_windowSize);
+		}
 	}
 
 	if (m_showInstructionPopup)

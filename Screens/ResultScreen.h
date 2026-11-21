@@ -34,12 +34,15 @@ public:
     void onEnter() override;
 
     void setGameplayScreen(GameplayScreen* gpScreen);
+    bool isAlarmScreen() const { return !m_isWin; }
 
     // Set result data before transitioning to this screen (supports both win & fail states)
     void setResult(int score, int steps, int optimal, int stars, const char* levelName,
                    int penalties = 0, bool isWin = true, int currentLevelId = 10,
                    int nextLevelId = -1, bool isEndless = false,
-                   GameplayScreen* sourceGameplay = nullptr);
+                   GameplayScreen* sourceGameplay = nullptr,
+                   const char* sortedArrayText = "",
+                   const char* achievementBadge = "");
 
 private:
     enum ButtonAction {
@@ -114,6 +117,8 @@ private:
     int                m_penalties;
     int                m_starsEarned;
     std::string        m_levelName;
+    std::string        m_sortedArrayText;
+    std::string        m_achievementBadge;
     bool               m_isWin;
     int                m_currentLevelId;
     int                m_nextLevelId;

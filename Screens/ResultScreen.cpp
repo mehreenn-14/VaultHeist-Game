@@ -195,7 +195,8 @@ void ResultScreen::setGameplayScreen(GameplayScreen* gpScreen) {
 // ---------------------------------------------------------------------------
 void ResultScreen::setResult(int score, int steps, int optimal, int stars, const char* levelName,
                              int penalties, bool isWin, int currentLevelId, int nextLevelId,
-                             bool isEndless, GameplayScreen* sourceGameplay) {
+                             bool isEndless, GameplayScreen* sourceGameplay,
+                             const char* sortedArrayText, const char* achievementBadge) {
     m_score                = score;
     m_steps                = steps;
     m_optimal              = optimal;
@@ -207,7 +208,9 @@ void ResultScreen::setResult(int score, int steps, int optimal, int stars, const
     m_isEndless            = isEndless;
     m_sourceGameplayScreen = sourceGameplay;
 
-    m_levelName = levelName ? levelName : "";
+    m_levelName        = levelName ? levelName : "";
+    m_sortedArrayText  = sortedArrayText ? sortedArrayText : "";
+    m_achievementBadge = achievementBadge ? achievementBadge : "";
 
     configureButtons();
     if (m_fontLoaded) {
@@ -340,6 +343,8 @@ bool ResultScreen::loadFont(const std::string& fontPath) {
 
     const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
     const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
+    const sf::Font* gartuxFont = GameFonts::gartuxGridFont();
+    const sf::Font& btnFont = (gartuxFont != nullptr) ? *gartuxFont : body;
 
     // Level name label (top of card)
     m_levelNameText = new sf::Text("", body, GameFonts::scaleFont(14));
@@ -369,7 +374,7 @@ bool ResultScreen::loadFont(const std::string& fontPath) {
     m_optimalText->setFillColor(sf::Color::White);
 
     for (int i = 0; i < 3; ++i) {
-        m_btnText[i] = new sf::Text("", body, GameFonts::scaleFont(17));
+        m_btnText[i] = new sf::Text("", btnFont, GameFonts::scaleFont(17));
         m_btnText[i]->setFillColor(sf::Color::White);
         m_btnText[i]->setStyle(sf::Text::Bold);
     }
@@ -547,8 +552,9 @@ void ResultScreen::updateLayout(float windowWidth, float windowHeight) {
     }
 
     // --- Card ---
-    m_cardW = numMin(760.0f, windowWidth  * 0.92f);
-    m_cardH = numMin(620.0f, windowHeight * 0.90f);
+    bool hasExtraAct4 = m_isWin && (!m_sortedArrayText.empty() || !m_achievementBadge.empty());
+    m_cardW = numMin(hasExtraAct4 ? 820.0f : 760.0f, windowWidth  * 0.92f);
+    m_cardH = numMin(hasExtraAct4 ? 710.0f : 620.0f, windowHeight * 0.92f);
     m_cardX = numMax(0.0f, (windowWidth  - m_cardW) * 0.5f);
     m_cardY = numMax(0.0f, (windowHeight - m_cardH) * 0.5f);
 
@@ -825,11 +831,58 @@ void ResultScreen::draw(sf::RenderWindow& window) {
         window.draw(m_stars[i]);
     }
 
-    // Stats texts below divider
+    // Stats texts below divider (Gartux Grid Trial for explanations/readouts)
     if (m_fontLoaded) {
-        if (m_scoreText)   window.draw(*m_scoreText);
-        if (m_stepsText)   window.draw(*m_stepsText);
-        if (m_optimalText) window.draw(*m_optimalText);
+        if (m_scoreText) {
+            GameFonts::drawGartuxText(window, m_scoreText->getString().toAnsiString(),
+                m_scoreText->getPosition().x, m_scoreText->getPosition().y,
+                m_scoreText->getCharacterSize(), m_scoreText->getFillColor(),
+                m_scoreText->getStyle(), m_font, true, false);
+        }
+        if (m_stepsText) {
+            GameFonts::drawGartuxText(window, m_stepsText->getString().toAnsiString(),
+                m_stepsText->getPosition().x, m_stepsText->getPosition().y,
+                m_stepsText->getCharacterSize(), m_stepsText->getFillColor(),
+                m_stepsText->getStyle(), m_font, true, false);
+        }
+        if (m_optimalText) {
+            GameFonts::drawGartuxText(window, m_optimalText->getString().toAnsiString(),
+                m_optimalText->getPosition().x, m_optimalText->getPosition().y,
+                m_optimalText->getCharacterSize(), m_optimalText->getFillColor(),
+                m_optimalText->getStyle(), m_font, true, false);
+        }
+
+        // Act 4 completion: sorted array & "Final Vault Unlocked" achievement badge
+        if (m_isWin && (!m_sortedArrayText.empty() || !m_achievementBadge.empty())) {
+            float cx = m_cardX + m_cardW * 0.5f;
+            float curY = m_cardY + 492.0f;
+
+            if (!m_sortedArrayText.empty()) {
+                GameFonts::drawGartuxText(window, "Sorted Array: " + m_sortedArrayText,
+                    cx, curY, GameFonts::scaleFont(13u),
+                    sf::Color(135, 240, 185), sf::Text::Bold, m_font, true, false);
+                curY += 36.0f;
+            }
+
+            if (!m_achievementBadge.empty()) {
+                std::string badgeStr = "* ACHIEVEMENT: " + m_achievementBadge + " *";
+                unsigned int badgeSz = GameFonts::scaleFont(14u);
+                sf::Vector2f bb = GameFonts::measureGartuxText(badgeStr, badgeSz, sf::Text::Bold, m_font);
+                float bw = bb.x + 38.0f;
+                float bh = 38.0f;
+                sf::VertexArray bBody, bOut;
+                UIProcedural::buildRoundedRectangle(bBody, cx - bw * 0.5f, curY, bw, bh, bh * 0.5f,
+                    sf::Color(92, 64, 14, 230), sf::Color(132, 86, 18, 230), 12);
+                UIProcedural::buildRoundedRectangleOutline(bOut, cx - bw * 0.5f, curY, bw, bh, bh * 0.5f, 2.0f,
+                    sf::Color(255, 220, 88, 245), sf::Color(255, 185, 50, 235), 12);
+                window.draw(bBody);
+                window.draw(bOut);
+
+                GameFonts::drawGartuxText(window, badgeStr,
+                    cx, curY + bh * 0.5f, badgeSz,
+                    sf::Color(255, 232, 120), sf::Text::Bold, m_font, true, true);
+            }
+        }
     }
 
     // Active Buttons (1 or 2)

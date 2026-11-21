@@ -32,41 +32,117 @@ public:
     void onEnter() override;
 
 private:
+    static const int MAX_MOTES = 42;
+    static const int MAX_RIPPLES = 14;
+
+    struct DustMote {
+        float x;
+        float y;
+        float speedY;
+        float driftAmp;
+        float driftFreq;
+        float phase;
+        float radius;
+        float depth;
+        int   tint; // 0=moonlight cyan, 1=pale orchid, 2=warm gold
+    };
+
+    struct WaterRipple {
+        float nx;     // normalized x inside pool
+        float ny;     // normalized y inside pool
+        float width;
+        float speed;
+        float phase;
+        bool  isPink;
+    };
+
+    void initBackdrop();
+    void initAtmosphere();
+    void buildFogTexture(sf::Texture& outTex, unsigned int width, unsigned int height, unsigned int seedOffset);
     void updateLayout(float windowWidth, float windowHeight);
+    void buildAtmosphericOverlays();
     void updateButtonVisuals();
     void setMousePosition(const sf::Vector2f& mousePos);
     void destroyTexts();
 
+    // Zero-allocation procedural render passes
+    void drawFogLayers(sf::RenderWindow& window, float alphaMul);
+    void drawWaterRipples(sf::RenderWindow& window, float alphaMul);
+    void drawDustMotes(sf::RenderWindow& window, float alphaMul);
+    void drawLoadingSimulation(sf::RenderWindow& window, float alphaMul);
+    void drawSpinnerArc(sf::RenderWindow& window, float cx, float cy, float radius,
+                        float startAngle, float sweepAngle, float thickness, sf::Color col);
+    void drawSweepSheen(sf::RenderWindow& window, float x, float y, float w, float h,
+                        float progress01, sf::Color col);
+
 private:
-    sf::Vector2f m_windowSize;
+    sf::Vector2f       m_windowSize;
     sf::RectangleShape m_solidBackground;
-    sf::Texture m_bgTexture;
-    sf::Sprite* m_bgSprite;
-    bool m_hasBgTexture;
+    sf::Texture        m_bgTexture;
+    sf::Sprite*        m_bgSprite;
+    bool               m_hasBgTexture;
+    float              m_bgBaseScale;
+    sf::Vector2f       m_bgBasePos;
 
-    float m_cardX, m_cardY, m_cardWidth, m_cardHeight, m_cardRadius;
-    sf::VertexArray m_cardGlowVA, m_cardBodyVA, m_cardSheenVA, m_cardOutlineVA;
+    // Cached procedural textures (built once, zero per-frame allocations)
+    sf::Texture m_vignetteTexture;
+    sf::Sprite  m_vignetteSprite;
+    sf::Texture m_glowTexture;
+    sf::Sprite  m_glowSprite;
+    sf::Texture m_fogTexFar;
+    sf::Texture m_fogTexNear;
+    sf::Sprite  m_fogSprite;
 
-    float m_btnX, m_btnY, m_btnWidth, m_btnHeight, m_btnRadius;
-    sf::VertexArray m_btnGlowVA, m_btnBodyVA, m_btnOutlineVA;
-
-    sf::Font m_font;
-    bool m_fontLoaded;
-    sf::Text* m_badgeText;
-    sf::Text* m_titleShadowText;
-    sf::Text* m_titleText;
-    sf::Text* m_subtitleText;
-    sf::Text* m_descText1;
-    sf::Text* m_descText2;
-    sf::Text* m_startButtonText;
-    sf::Text* m_footerText;
-
-    bool m_isHovered, m_isPressed, m_transitionTriggered;
-    float m_hoverProgress, m_animTime;
-
-    // Horizontal gradient tint overlay (replaces flat m_tintRect)
+    // Reusable atmospheric geometry
     sf::VertexArray m_tintVA;
+    sf::VertexArray m_godRaysVA;
+    sf::VertexArray m_frameGlowVA;
+    sf::VertexArray m_frameBorderVA;
+    sf::VertexArray m_titleLineVA;
+    sf::VertexArray m_shimmerVA;
+    sf::VertexArray m_spinnerVA;
+    sf::VertexArray m_loadTrackVA;
+    sf::VertexArray m_loadTrackOutlineVA;
+    sf::VertexArray m_loadFillVA;
+    sf::CircleShape m_dotShape;
 
-    // Reused every frame instead of being rebuilt inside draw()
-    sf::RectangleShape m_divider;
+    DustMote    m_motes[MAX_MOTES];
+    WaterRipple m_ripples[MAX_RIPPLES];
+
+    // Focal layout anchors
+    float m_heroCenterX;
+    float m_titleY;
+
+    // Single START GAME glassmorphic pill button
+    float m_btnX, m_btnY, m_btnWidth, m_btnHeight, m_btnRadius;
+    sf::VertexArray m_btnShadowVA;
+    sf::VertexArray m_btnIdlePulseVA;
+    sf::VertexArray m_btnGlowVA;
+    sf::VertexArray m_btnBodyVA;
+    sf::VertexArray m_btnSheenVA;
+    sf::VertexArray m_btnOutlineVA;
+
+    // Fonts & hero texts
+    sf::Font  m_font;
+    bool      m_fontLoaded;
+    sf::Text* m_titleTopShadow;
+    sf::Text* m_titleTopText;
+    sf::Text* m_titleBotShadow;
+    sf::Text* m_titleBotText;
+    sf::Text* m_startButtonText;
+
+    // Loading simulation state
+    float m_loadElapsed;
+    float m_loadProgress;      // 0.0 -> 1.0
+    bool  m_loadingComplete;
+    float m_readyReveal;       // 0.0 -> 1.0 smooth crossfade from loader into START GAME
+
+    // Interaction & camera parallax
+    sf::Vector2f m_mouseNorm;
+    sf::Vector2f m_parallaxOffset;
+    bool  m_isHovered;
+    bool  m_isPressed;
+    bool  m_transitionTriggered;
+    float m_hoverProgress;
+    float m_animTime;
 };

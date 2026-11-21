@@ -99,13 +99,15 @@ bool MainMenuScreen::loadFont(const std::string& fontPath) {
     }
 
     const sf::Font* shinyFont = GameFonts::titleFont();
-    const sf::Font& btnFont = (shinyFont != nullptr) ? *shinyFont : m_font;
+    const sf::Font& headingFont = (shinyFont != nullptr) ? *shinyFont : m_font;
     const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
     const sf::Font& body = (bodyFont != nullptr) ? *bodyFont : m_font;
+    const sf::Font* gartuxFont = GameFonts::gartuxGridFont();
+    const sf::Font& btnFont = (gartuxFont != nullptr) ? *gartuxFont : body;
 
     destroyTexts();
 
-    m_titleText = new sf::Text("VAULT HEIST", btnFont, GameFonts::scaleFont(64));
+    m_titleText = new sf::Text("VAULT HEIST", headingFont, GameFonts::scaleFont(64));
     m_titleText->setStyle(sf::Text::Bold);
     m_titleText->setFillColor(sf::Color(250, 156, 223));
     m_titleText->setOutlineThickness(2.0f);
@@ -425,7 +427,12 @@ void MainMenuScreen::draw(sf::RenderWindow& window) {
     if (m_fontLoaded) {
         if (m_titleText)    window.draw(*m_titleText);
         if (m_subtitleText) window.draw(*m_subtitleText);
-        if (m_taglineText)  window.draw(*m_taglineText);
+        if (m_taglineText) {
+            GameFonts::drawGartuxText(window, m_taglineText->getString().toAnsiString(),
+                m_taglineText->getPosition().x, m_taglineText->getPosition().y,
+                m_taglineText->getCharacterSize(), m_taglineText->getFillColor(),
+                m_taglineText->getStyle(), m_font, true, true);
+        }
     }
 
     for (int i = 0; i < BUTTON_COUNT; ++i) {
@@ -443,6 +450,9 @@ void MainMenuScreen::draw(sf::RenderWindow& window) {
     }
 
     if (m_fontLoaded && m_footerText) {
-        window.draw(*m_footerText);
+        GameFonts::drawGartuxText(window, m_footerText->getString().toAnsiString(),
+            m_footerText->getPosition().x, m_footerText->getPosition().y,
+            m_footerText->getCharacterSize(), m_footerText->getFillColor(),
+            m_footerText->getStyle(), m_font, true, true);
     }
 }

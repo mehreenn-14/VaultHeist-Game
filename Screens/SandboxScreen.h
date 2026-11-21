@@ -1,10 +1,9 @@
 #pragma once
 
-// Add to Screen.h ScreenID namespace: static const int SANDBOX = 4;
-
 #include "Screen.h"
 #include "StartupScreen.h"
 #include "avl.h"
+#include "heap.h"
 #include "SaveManager.h"
 #include "LayoutEngine.h"
 #include "AnimationController.h"
@@ -45,15 +44,38 @@ public:
     void onEnter() override;
 
 private:
+    static const int MAX_DOCK_BUTTONS = 9;
+
+    struct DockButton {
+        int id;
+        std::string label;
+        float x, y, w, h;
+        bool enabled;
+        bool hovered;
+        bool pressed;
+    };
+
     void updateLayout(float windowWidth, float windowHeight);
-    void updateButtonVisuals(int btnIdx);
+    void rebuildDockButtons();
     void destroyTexts();
+
+    void refreshAvlLayout(bool animate);
+    void fitAvlView();
+    void refreshHeapLayout(bool animate);
+    void fitHeapView();
+    void fitActiveView();
+
+    bool isRotateEnabled(bool leftDir) const;
+    void triggerManualRotation(bool leftDir);
+    void executeDockButton(int btnId);
+    void switchMode(int newMode);
+    void updateInputTextDisplay();
 
 private:
     // Window size cache
     sf::Vector2f m_windowSize;
 
-    // Background
+    // Level background (matches GameplayScreen)
     sf::RectangleShape m_solidBackground;
     sf::RectangleShape m_tintRect;
     sf::Texture        m_bgTexture;
@@ -64,69 +86,43 @@ private:
     sf::Font m_font;
     bool     m_fontLoaded;
 
-    // Left panel geometry
-    float m_leftPanelX, m_leftPanelY, m_leftPanelW, m_leftPanelH;
+    // Top bar & bottom dock geometry (open full-width canvas in between)
+    float m_topBarH;
+    float m_bottomBarH;
+    float m_canvasX, m_canvasY, m_canvasW, m_canvasH;
 
-    // Right panel geometry
-    float m_rightPanelX, m_rightPanelY, m_rightPanelW, m_rightPanelH;
+    // Single toggle button in top bar to open/close Structure Picker panel
+    float m_modeToggleX, m_modeToggleY, m_modeToggleW, m_modeToggleH;
+    bool  m_modeToggleHovered;
+    bool  m_modePanelOpen;
 
-    // Panel vertex arrays
-    sf::VertexArray m_leftPanelGlowVA, m_leftPanelBodyVA, m_leftPanelOutlineVA;
-    sf::VertexArray m_rightPanelGlowVA, m_rightPanelBodyVA, m_rightPanelOutlineVA;
+    // Structure Picker dropdown popup geometry & 4 mode buttons
+    float m_modePopupX, m_modePopupY, m_modePopupW, m_modePopupH;
+    float m_modeBtnX[4], m_modeBtnY[4];
+    float m_modeBtnW, m_modeBtnH;
+    bool  m_modeBtnHovered[4];
 
-    // Mode button vertex arrays [0=BinaryTree, 1=BST, 2=AVL, 3=MaxHeap]
-    sf::VertexArray m_modeBtnBodyVA[4];
-    sf::VertexArray m_modeBtnOutlineVA[4];
-    sf::VertexArray m_modeBtnGlowVA[4];
-
-    // Action button vertex arrays [0=Insert, 1=Delete, 2=Search, 3=RandomGen, 4=Clear]
-    sf::VertexArray m_actionBtnBodyVA[5];
-    sf::VertexArray m_actionBtnOutlineVA[5];
-    sf::VertexArray m_actionBtnGlowVA[5];
-
-    // Manual Rotation button vertex arrays [0=Rotate Left, 1=Rotate Right]
-    sf::VertexArray m_rotBtnBodyVA[2];
-    sf::VertexArray m_rotBtnOutlineVA[2];
-    sf::VertexArray m_rotBtnGlowVA[2];
-
-    // Back button vertex arrays
-    sf::VertexArray m_backBtnBodyVA;
-    sf::VertexArray m_backBtnOutlineVA;
-    sf::VertexArray m_backBtnGlowVA;
-
-    // Mode button geometry (2x2 grid, each ~140x44)
-    float m_modeBtnX[4];
-    float m_modeBtnY[4];
-    float m_modeBtnW;
-    float m_modeBtnH;
-
-    // Action button geometry [0=Insert, 1=Delete, 2=Search, 3=RandomGen, 4=Clear]
-    float m_actionBtnX;
-    float m_actionBtnY[5];
-    float m_actionBtnW;
-    float m_actionBtnH;
-
-    // Rotation button geometry [0=Rotate Left, 1=Rotate Right]
-    float m_rotBtnX[2];
-    float m_rotBtnY;
-    float m_rotBtnW;
-    float m_rotBtnH;
-
-    // Back button geometry
+    // Back button in top-right
     float m_backBtnX, m_backBtnY, m_backBtnW, m_backBtnH;
+    bool  m_backBtnHovered;
+    bool  m_backBtnPressed;
 
-    // Text input box
+    // Text input box in bottom dock
     sf::RectangleShape m_textBox;
     sf::RectangleShape m_textBoxGlow;
+    float m_textBoxX, m_textBoxY, m_textBoxW, m_textBoxH;
 
-    // Grid lines for right panel (3 horizontal + 3 vertical)
-    sf::RectangleShape m_gridLines[6];
+    // Bottom dock action buttons
+    DockButton m_dockButtons[MAX_DOCK_BUTTONS];
+    int        m_dockButtonCount;
 
-    // Hover / press state
-    // Indices: 0-3=mode buttons, 4=Insert, 5=Delete, 6=Search, 7=RandomGen, 8=Clear, 9=Back, 10=RotL, 11=RotR
-    float m_hoverProgress[12];
-    bool  m_isHovered[12];
-    bool  m_isPressed[12];
+    // Reusable procedural VAs
+    sf::VertexArray m_btnGlowVA;
+    sf::VertexArray m_btnBodyVA;
+    sf::VertexArray m_btnOutlineVA;
+    sf::VertexArray m_popupGlowVA;
+    sf::VertexArray m_popupBodyVA;
+    sf::VertexArray m_popupOutlineVA;
 
     // State
     int  m_activeMode;
@@ -141,6 +137,17 @@ private:
     bool                m_hasUndoSnapshot;
     LayoutEngine        m_layout;
     AnimationController m_animator;
+
+    // MaxHeap Sandbox Model & Visualisation (Act 4)
+    MaxHeap*                m_maxHeap;
+    char                    m_heapUndoSnapshot[4096];
+    bool                    m_hasHeapUndoSnapshot;
+    HeapLayoutEngine        m_heapLayout;
+    HeapAnimationController m_heapAnimator;
+    int                     m_selectedHeapIndex;
+    int                     m_hoveredHeapIndex;
+
+    // Shared Renderer & Clipped Canvas Camera
     Renderer            m_renderer;
     sf::View            m_treeView;
     float               m_zoomFactor;
@@ -153,23 +160,8 @@ private:
     bool                m_duplicateRejected;
     std::string         m_statusBanner;
 
-    void refreshAvlLayout(bool animate);
-    void fitAvlView();
-    bool isRotateEnabled(bool leftDir) const;
-    void triggerManualRotation(bool leftDir);
-
     // Labels
     sf::Text* m_titleText;
-    sf::Text* m_subtitleText;
-    sf::Text* m_modeLabelText;
-    sf::Text* m_valueLabelText;
     sf::Text* m_previewText;
-    sf::Text* m_footerText;
-
-    // Button texts
-    sf::Text* m_modeBtnText[4];
-    sf::Text* m_actionBtnText[5];
-    sf::Text* m_rotBtnText[2];
-    sf::Text* m_backBtnText;
     sf::Text* m_inputText;
 };

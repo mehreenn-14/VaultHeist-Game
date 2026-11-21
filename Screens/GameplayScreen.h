@@ -37,6 +37,8 @@ class GameplayScreen : public Screen
 	LevelManager* m_levelManager;
 	LayoutEngine m_layout;
 	AnimationController m_animator;
+	HeapLayoutEngine m_heapLayout;
+	HeapAnimationController m_heapAnimator;
 	Renderer m_renderer;
 	PauseMenu m_pauseMenu;
 	bool m_isPaused;
@@ -56,6 +58,7 @@ class GameplayScreen : public Screen
 	// Node selection, hover & optional drag-to-rotate
 	int m_selectedNodeId;
 	int m_hoveredNodeId;
+	int m_hoveredHeapIndex;
 	bool m_isDraggingNode;
 	int m_draggedNodeId;
 	sf::Vector2f m_dragStartWorldPos;
@@ -94,6 +97,10 @@ class GameplayScreen : public Screen
 	float m_toolBtnH[MAX_TOOLBAR_BUTTONS];
 	string m_toolBtnLabels[MAX_TOOLBAR_BUTTONS];
 	int m_hoveredToolBtn;
+	sf::VertexArray m_toolBtnGlowVA;
+	sf::VertexArray m_toolBtnBodyVA;
+	sf::VertexArray m_toolBtnSheenVA;
+	sf::VertexArray m_toolBtnOutlineVA;
 
 	// Scrubber bar geometry
 	float m_scrubberX;
@@ -114,6 +121,8 @@ public:
 	void bindScreens(CampaignScreen* campaign, ResultScreen* result);
 	void startCampaignLevel(int levelId);
 	LevelManager* getLevelManager();
+	bool isAlarmActive() const;
+	void stopAlarmSound();
 
 	void update(float dt) override;
 	void draw(sf::RenderWindow& window) override;
