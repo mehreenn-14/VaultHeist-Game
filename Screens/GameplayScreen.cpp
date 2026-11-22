@@ -49,6 +49,30 @@ void GameplayScreen::onTreeDidMutateCallback(void* userData)
 				self->m_heapAnimator.getDisplayHeapSize(),
 				640.0f, 185.0f, 760.0f);
 		}
+		else if (self->m_levelManager->isCurrentLevelAct1())
+		{
+			self->m_layout.computeLayout(self->m_levelManager->getBinaryTree()->getRoot(), 640.0f, 165.0f, 72.0f, 102.0f);
+			if (self->m_hasPreOpSnapshot && self->m_levelManager->getActiveTreeLog().getCount() > 0)
+			{
+				self->m_animator.startOperationAnimation(self->m_layout, self->m_levelManager->getActiveTreeLog());
+			}
+			else
+			{
+				self->m_animator.snapToTarget(self->m_layout);
+			}
+		}
+		else if (self->m_levelManager->isCurrentLevelAct2())
+		{
+			self->m_layout.computeLayout(self->m_levelManager->getBST()->getRoot(), 640.0f, 165.0f, 72.0f, 102.0f);
+			if (self->m_hasPreOpSnapshot && self->m_levelManager->getActiveTreeLog().getCount() > 0)
+			{
+				self->m_animator.startOperationAnimation(self->m_layout, self->m_levelManager->getActiveTreeLog());
+			}
+			else
+			{
+				self->m_animator.snapToTarget(self->m_layout);
+			}
+		}
 		else
 		{
 			self->m_layout.computeLayout(*self->m_levelManager->getTree(), 640.0f, 165.0f, 72.0f, 102.0f);
@@ -265,10 +289,21 @@ void GameplayScreen::refreshTreeLayout(bool animateFromPrevious)
 	{
 		m_animator.capturePreOperationPositions(m_layout);
 	}
-	m_layout.computeLayout(*m_levelManager->getTree(), 640.0f, 165.0f, 72.0f, 102.0f);
+	if (m_levelManager->isCurrentLevelAct1())
+	{
+		m_layout.computeLayout(m_levelManager->getBinaryTree()->getRoot(), 640.0f, 165.0f, 72.0f, 102.0f);
+	}
+	else if (m_levelManager->isCurrentLevelAct2())
+	{
+		m_layout.computeLayout(m_levelManager->getBST()->getRoot(), 640.0f, 165.0f, 72.0f, 102.0f);
+	}
+	else
+	{
+		m_layout.computeLayout(*m_levelManager->getTree(), 640.0f, 165.0f, 72.0f, 102.0f);
+	}
 	if (animateFromPrevious)
 	{
-		m_animator.startOperationAnimation(m_layout, m_levelManager->getTree()->getEventLog());
+		m_animator.startOperationAnimation(m_layout, m_levelManager->getActiveTreeLog());
 	}
 	else
 	{
@@ -437,8 +472,58 @@ void GameplayScreen::executePanelAction(int actionId)
 		}
 		else
 		{
-			m_animator.replay(m_layout, m_levelManager->getTree()->getEventLog());
+			m_animator.replay(m_layout, m_levelManager->getActiveTreeLog());
 		}
+	}
+	else if (actionId == PANEL_ACT_ACT1_AUTO)
+	{
+		m_levelManager->handleAct1AutoStep();
+	}
+	else if (actionId == PANEL_ACT_ACT1_PREVIEW)
+	{
+		m_levelManager->handleAct1PreviewTraversal();
+	}
+	else if (actionId == PANEL_ACT_BUILD_PRE_IN)
+	{
+		m_levelManager->handleAct1Reconstruct(true);
+		fitTreeToView();
+	}
+	else if (actionId == PANEL_ACT_BUILD_POST_IN)
+	{
+		m_levelManager->handleAct1Reconstruct(false);
+		fitTreeToView();
+	}
+	else if (actionId == PANEL_ACT_REPORT_DIAM)
+	{
+		m_levelManager->handleAct1ReportDiameter();
+	}
+	else if (actionId == PANEL_ACT_AUTO_MIRROR)
+	{
+		m_levelManager->handleAct1AutoMirror();
+	}
+	else if (actionId == PANEL_ACT_ACT2_AUTO)
+	{
+		m_levelManager->handleAct2AutoStep();
+	}
+	else if (actionId == PANEL_ACT_REJECT_DUP)
+	{
+		m_levelManager->handleAct2RejectDuplicate();
+	}
+	else if (actionId == PANEL_ACT_DEL_LEAF)
+	{
+		m_levelManager->handleAct2DeleteCaseChoice(0);
+	}
+	else if (actionId == PANEL_ACT_DEL_ONE)
+	{
+		m_levelManager->handleAct2DeleteCaseChoice(1);
+	}
+	else if (actionId == PANEL_ACT_DEL_TWO)
+	{
+		m_levelManager->handleAct2DeleteCaseChoice(2);
+	}
+	else if (actionId == PANEL_ACT_RUN_RANGE)
+	{
+		m_levelManager->handleAct2RunRangeQuery();
 	}
 	else if (actionId == PANEL_ACT_IDENTIFY_LR)
 	{
@@ -493,7 +578,7 @@ void GameplayScreen::executeToolbarButton(int btnIndex)
 	else if (btnIndex == 1) // REPLAY
 	{
 		if (isHeap) m_heapAnimator.replay(m_levelManager->getHeap()->getEventLog());
-		else m_animator.replay(m_layout, m_levelManager->getTree()->getEventLog());
+		else m_animator.replay(m_layout, m_levelManager->getActiveTreeLog());
 	}
 	else if (btnIndex == 2) // RESET
 	{
@@ -515,12 +600,12 @@ void GameplayScreen::executeToolbarButton(int btnIndex)
 	else if (btnIndex == 5) // < STEP
 	{
 		if (isHeap) m_heapAnimator.stepBackward(m_levelManager->getHeap()->getEventLog());
-		else m_animator.stepBackward(m_levelManager->getTree()->getEventLog());
+		else m_animator.stepBackward(m_levelManager->getActiveTreeLog());
 	}
 	else if (btnIndex == 6) // STEP >
 	{
 		if (isHeap) m_heapAnimator.stepForward(m_levelManager->getHeap()->getEventLog());
-		else m_animator.stepForward(m_levelManager->getTree()->getEventLog());
+		else m_animator.stepForward(m_levelManager->getActiveTreeLog());
 	}
 	else if (btnIndex == 7) // SPEED cycle (0.5x -> 1.0x -> 2.0x -> 3.0x)
 	{
@@ -584,7 +669,7 @@ void GameplayScreen::update(float dt)
 	}
 	else
 	{
-		m_animator.update(dt, m_levelManager->getTree()->getEventLog());
+		m_animator.update(dt, m_levelManager->getActiveTreeLog());
 	}
 
 	// Check win / lose transitions — reuse existing ResultScreen for both win and fail states
@@ -709,10 +794,12 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 		m_lastMouseScreenPos = screenPos;
 
 		// Check shared Operation Panel button hover
-		std::vector<PanelButtonRect> buttons = m_renderer.computePanelButtons(*m_levelManager, m_font, m_selectedNodeId,
-			m_opPanelX, m_opPanelY, m_opPanelW, m_opPanelH);
+		PanelButtonRect buttons[MAX_PANEL_BUTTONS];
+		int buttonCount = 0;
+		m_renderer.computePanelButtons(*m_levelManager, m_font, m_selectedNodeId,
+			m_opPanelX, m_opPanelY, m_opPanelW, m_opPanelH, buttons, buttonCount);
 		m_hoveredOpAction = PANEL_ACT_NONE;
-		for (size_t i = 0; i < buttons.size(); i++)
+		for (int i = 0; i < buttonCount; i++)
 		{
 			if (screenPos.x >= buttons[i].x && screenPos.x <= buttons[i].x + buttons[i].w &&
 				screenPos.y >= buttons[i].y && screenPos.y <= buttons[i].y + buttons[i].h)
@@ -742,7 +829,7 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 			}
 			else
 			{
-				m_animator.setScrubberProgress(p, m_levelManager->getTree()->getEventLog());
+				m_animator.setScrubberProgress(p, m_levelManager->getActiveTreeLog());
 			}
 			return;
 		}
@@ -781,9 +868,11 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 			sf::Vector2f screenPos = window.mapPixelToCoords(sf::Vector2i(event.mouseButton.x, event.mouseButton.y));
 
 			// 1. Check shared Operation Panel buttons (Part 2.2, 2.3 & 4.3)
-			std::vector<PanelButtonRect> buttons = m_renderer.computePanelButtons(*m_levelManager, m_font, m_selectedNodeId,
-				m_opPanelX, m_opPanelY, m_opPanelW, m_opPanelH);
-			for (size_t i = 0; i < buttons.size(); i++)
+			PanelButtonRect buttons[MAX_PANEL_BUTTONS];
+			int buttonCount = 0;
+			m_renderer.computePanelButtons(*m_levelManager, m_font, m_selectedNodeId,
+				m_opPanelX, m_opPanelY, m_opPanelW, m_opPanelH, buttons, buttonCount);
+			for (int i = 0; i < buttonCount; i++)
 			{
 				if (screenPos.x >= buttons[i].x && screenPos.x <= buttons[i].x + buttons[i].w &&
 					screenPos.y >= buttons[i].y && screenPos.y <= buttons[i].y + buttons[i].h)
@@ -819,7 +908,7 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 				}
 				else
 				{
-					m_animator.setScrubberProgress(p, m_levelManager->getTree()->getEventLog());
+					m_animator.setScrubberProgress(p, m_levelManager->getActiveTreeLog());
 				}
 				return;
 			}
@@ -857,7 +946,8 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 			if (hitNode != 0)
 			{
 				const LevelDefinition* def = m_levelManager->getCurrentLevelDef();
-				if (def != nullptr && (def->mode == LEVEL_MODE_BADGES || def->mode == LEVEL_MODE_BOSS_OS))
+				if (def != nullptr && (def->mode == LEVEL_MODE_BADGES || def->mode == LEVEL_MODE_BOSS_OS ||
+					m_levelManager->isAct1Mode(def->mode) || m_levelManager->isAct2Mode(def->mode)))
 				{
 					m_levelManager->handleNodeClick(hitNode);
 				}
@@ -1102,7 +1192,7 @@ void GameplayScreen::drawEventLogPanel(sf::RenderWindow& window)
 	float panelY = m_opPanelY;
 	float panelH = m_opPanelH;
 
-	const EventLog& treeLog = m_levelManager->getTree()->getEventLog();
+	const EventLog& treeLog = m_levelManager->getActiveTreeLog();
 	const HeapEventLog& heapLog = m_levelManager->getHeap()->getEventLog();
 
 	int count = isHeap ? heapLog.getCount() : treeLog.getCount();
@@ -1165,12 +1255,30 @@ void GameplayScreen::drawEventLogPanel(sf::RenderWindow& window)
 
 	int dropped = isHeap ? heapLog.getDroppedCount() : treeLog.getDroppedCount();
 	sf::Color dropCol = (dropped == 0) ? sf::Color(130, 225, 160) : sf::Color(255, 90, 90);
-	string summaryStr = isHeap
-		? ("Dropped: " + to_string(dropped) +
+	string summaryStr;
+	if (isHeap)
+	{
+		summaryStr = "Dropped: " + to_string(dropped) +
 			" | HeapSize: " + to_string(m_levelManager->getHeap()->getHeapSize()) +
-			" | Sorted: " + to_string(m_levelManager->getHeap()->getSortedCount()))
-		: ("Dropped: " + to_string(dropped) +
-			" | Last Rot: " + m_levelManager->getTree()->rotationName(m_levelManager->getTree()->getLastRotation()));
+			" | Sorted: " + to_string(m_levelManager->getHeap()->getSortedCount());
+	}
+	else if (m_levelManager->isCurrentLevelAct1())
+	{
+		summaryStr = "Dropped: " + to_string(dropped) +
+			" | Nodes: " + to_string(m_levelManager->getBinaryTree()->countNodes()) +
+			" | Height: " + to_string(m_levelManager->getBinaryTree()->getHeight());
+	}
+	else if (m_levelManager->isCurrentLevelAct2())
+	{
+		summaryStr = "Dropped: " + to_string(dropped) +
+			" | Nodes: " + to_string(m_levelManager->getBST()->countNodes()) +
+			" | Height: " + to_string(m_levelManager->getBST()->getHeight());
+	}
+	else
+	{
+		summaryStr = "Dropped: " + to_string(dropped) +
+			" | Last Rot: " + m_levelManager->getTree()->rotationName(m_levelManager->getTree()->getLastRotation());
+	}
 	GameFonts::drawGartuxText(window, summaryStr,
 		panelX + 14.0f, panelY + 38.0f, GameFonts::scaleFont(11u),
 		dropCol, sf::Text::Regular, m_font, false, false);
@@ -1454,6 +1562,76 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 		missionLines[2] = "- Watch the Active Heap shrink as extracted maxima fill the Sorted Region.";
 		missionLines[3] = "- Invalid swaps or invalid extractions raise the Alarm Meter by +1 step!";
 	}
+	else if (mode == LEVEL_MODE_TRAVERSAL)
+	{
+		missionLines[0] = "- Guards patrol the vault in Preorder, Inorder, Postorder, or Level-order.";
+		missionLines[1] = "- Check the required traversal order in the Operation Panel on the left.";
+		missionLines[2] = "- Click each room in the exact sequence the patrol will visit them.";
+		missionLines[3] = "- Clicking a room out of order raises the Alarm Meter by +1 step!";
+	}
+	else if (mode == LEVEL_MODE_RECONSTRUCT)
+	{
+		missionLines[0] = "- Stage 1 provides Preorder + Inorder; Stage 2 provides Postorder + Inorder.";
+		missionLines[1] = "- Inspect the traversal sequences shown in the Operation Panel.";
+		missionLines[2] = "- Click [Build Pre+In] or [Build Post+In] to reconstruct the hidden tree.";
+		missionLines[3] = "- Choosing the wrong reconstruction method triggers a +1 Alarm penalty!";
+	}
+	else if (mode == LEVEL_MODE_HEIGHT_DIAMETER)
+	{
+		missionLines[0] = "- Alarm spreads upward from leaves (height = 1) toward the root.";
+		missionLines[1] = "- Click rooms bottom-up (children before parent) to verify each height.";
+		missionLines[2] = "- Height(node) = 1 + max(height(left), height(right)).";
+		missionLines[3] = "- Once all heights are verified, click [Report Diameter] to clear the wing!";
+	}
+	else if (mode == LEVEL_MODE_LCA_PATH)
+	{
+		missionLines[0] = "- Two escape routes start at the gold-ringed target rooms.";
+		missionLines[1] = "- Phase 1: Click their Lowest Common Ancestor (lowest shared meeting room).";
+		missionLines[2] = "- Phase 2: Trace the escape path from Target A through the LCA to Target B.";
+		missionLines[3] = "- Clicking a wrong room adds +1 Alarm step!";
+	}
+	else if (mode == LEVEL_MODE_MIRROR)
+	{
+		missionLines[0] = "- Invert the vault blueprint so the tree equals the mirror of the original.";
+		missionLines[1] = "- Click internal rooms bottom-up to swap their left & right subtrees.";
+		missionLines[2] = "- Or click [Auto Mirror] in the Operation Panel to watch recursive inversion.";
+		missionLines[3] = "- You can Undo any swap with [Z] or Reset at any time.";
+	}
+	else if (mode == LEVEL_MODE_BST_SEARCH)
+	{
+		missionLines[0] = "- Search the Binary Search Tree: smaller keys go LEFT, larger go RIGHT.";
+		missionLines[1] = "- Check the Target Key in the Operation Panel and start from the root.";
+		missionLines[2] = "- Click each room along the search path; alarm counts comparisons.";
+		missionLines[3] = "- Picking the wrong branch adds +1 Alarm penalty!";
+	}
+	else if (mode == LEVEL_MODE_BST_INSERT)
+	{
+		missionLines[0] = "- Stash each incoming treasure key into the BST along its sorted path.";
+		missionLines[1] = "- Navigate left/right from the root to the parent leaf slot to insert.";
+		missionLines[2] = "- No duplicates allowed! Click [Reject Duplicate] if the key already exists.";
+		missionLines[3] = "- Wrong branches or wrong duplicate calls add +1 Alarm penalty!";
+	}
+	else if (mode == LEVEL_MODE_BST_DELETE)
+	{
+		missionLines[0] = "- Delete each gold-highlighted target room without breaking BST ordering.";
+		missionLines[1] = "- Inspect its children and choose: Case Leaf, Case 1 Child, or Case 2 Children.";
+		missionLines[2] = "- Two-child deletion highlights the inorder successor and swaps values.";
+		missionLines[3] = "- Selecting the wrong deletion case adds +1 Alarm penalty!";
+	}
+	else if (mode == LEVEL_MODE_BST_RANGE)
+	{
+		missionLines[0] = "- Raid every room whose key falls inside the target range [lo, hi].";
+		missionLines[1] = "- Subtrees pruned outside [lo, hi] are greyed out [SKIP] — do not click them!";
+		missionLines[2] = "- Click all valid rooms in range (or click [Run Range Query] to animate).";
+		missionLines[3] = "- Avoiding greyed-out pruned subtrees awards bonus points!";
+	}
+	else if (mode == LEVEL_MODE_BST_BOSS)
+	{
+		missionLines[0] = "- BOSS: Deliveries arrived in sorted order, turning the BST into a corridor!";
+		missionLines[1] = "- Tree height degenerated to n — every search now takes O(n) steps!";
+		missionLines[2] = "- Navigate down the skewed chain to steal key 70 before alarm fills.";
+		missionLines[3] = "- Clear this wing to unlock Act 3 and discover AVL self-balancing!";
+	}
 	else if (mode == LEVEL_MODE_HEAP_BOSS)
 	{
 		missionLines[0] = "- FINAL VAULT BOSS: Execute the complete Heap Sort workflow independently!";
@@ -1562,12 +1740,13 @@ void GameplayScreen::draw(sf::RenderWindow& window)
 			m_renderer.drawHeap(window, m_font, m_heapLayout, m_heapAnimator,
 				m_levelManager->getHeapSelectedIndex(),
 				m_hoveredHeapIndex,
-				m_levelManager->getRecommendedHeapIndex());
+				m_showHintBanner ? m_levelManager->getRecommendedHeapIndex() : -1);
 		}
 		else
 		{
 			m_renderer.drawTree(window, m_font, m_layout, m_animator, m_levelManager,
-				m_selectedNodeId, m_hoveredNodeId, m_isDraggingNode, m_draggedNodeId, m_dragCurrentWorldPos);
+				m_selectedNodeId, m_hoveredNodeId, m_isDraggingNode, m_draggedNodeId, m_dragCurrentWorldPos,
+				true, m_showHintBanner);
 		}
 	}
 	window.setView(window.getDefaultView());
@@ -1577,7 +1756,7 @@ void GameplayScreen::draw(sf::RenderWindow& window)
 	if (m_fontLoaded)
 	{
 		m_renderer.drawOperationPanel(window, m_font, *m_levelManager, m_layout,
-			m_selectedNodeId, m_hoveredOpAction, m_opPanelX, m_opPanelY, m_opPanelW, m_opPanelH);
+			m_selectedNodeId, m_hoveredOpAction, m_opPanelX, m_opPanelY, m_opPanelW, m_opPanelH, m_showHintBanner);
 	}
 	drawEventLogPanel(window);
 	drawToolbar(window);
@@ -1593,7 +1772,8 @@ void GameplayScreen::draw(sf::RenderWindow& window)
 		else if (!m_levelManager->isCurrentLevelHeap() && m_hoveredNodeId > 0)
 		{
 			const NodeVisualLayout* hov = m_layout.findNodeById(m_hoveredNodeId);
-			m_renderer.drawHoverTooltip(window, m_font, hov, m_lastMouseScreenPos, m_windowSize);
+			bool showAvl = !(m_levelManager->isCurrentLevelAct1() || m_levelManager->isCurrentLevelAct2());
+			m_renderer.drawHoverTooltip(window, m_font, hov, m_lastMouseScreenPos, m_windowSize, showAvl);
 		}
 	}
 

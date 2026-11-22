@@ -1,5 +1,6 @@
 #include "SandboxScreen.h"
 #include "GameFonts.h"
+#include "queue.h"
 #include <iostream>
 #include <fstream>
 #include <cmath>
@@ -33,10 +34,15 @@ namespace {
     const int DOCK_ROT_RIGHT   = 7;
     const int DOCK_UNDO        = 8;
     const int DOCK_FIT         = 9;
-    const int DOCK_HEAP_BUILD  = 10;
-    const int DOCK_HEAPIFY     = 11;
+    const int DOCK_HEAP_BUILD   = 10;
+    const int DOCK_HEAPIFY      = 11;
     const int DOCK_HEAP_EXTRACT = 12;
-    const int DOCK_HEAP_SORT   = 13;
+    const int DOCK_HEAP_SORT    = 13;
+    const int DOCK_BT_MIRROR    = 14;
+    const int DOCK_BT_TRAVERSE  = 15;
+    const int DOCK_BT_METRICS   = 16;
+    const int DOCK_BST_RANGE    = 17;
+    const int DOCK_BST_MINMAX   = 18;
 
     static const char* modeDisplayName(int m) {
         switch (m) {
@@ -124,6 +130,10 @@ SandboxScreen::SandboxScreen()
       m_returnToMenu(false),
       m_avlTree(new AVLTree()),
       m_hasUndoSnapshot(false),
+      m_binaryTree(new BinaryTree()),
+      m_hasBtUndoSnapshot(false),
+      m_bstTree(new BST()),
+      m_hasBstUndoSnapshot(false),
       m_maxHeap(new MaxHeap()),
       m_hasHeapUndoSnapshot(false),
       m_selectedHeapIndex(-1),
@@ -149,6 +159,8 @@ SandboxScreen::SandboxScreen()
     }
     m_inputBuffer[0] = '\0';
     m_undoSnapshot[0] = '\0';
+    m_btUndoSnapshot[0] = '\0';
+    m_bstUndoSnapshot[0] = '\0';
     m_heapUndoSnapshot[0] = '\0';
 
     m_solidBackground.setFillColor(sf::Color(10, 13, 28));
@@ -158,6 +170,18 @@ SandboxScreen::SandboxScreen()
     int starterKeys[7] = { 50, 30, 70, 20, 40, 60, 80 };
     for (int i = 0; i < 7; ++i) {
         m_avlTree->insert(starterKeys[i]);
+        m_bstTree->insert(starterKeys[i]);
+    }
+    // Seed initial BinaryTree sandbox (level-order complete tree)
+    {
+        TreeNode* nodes[7];
+        for (int i = 0; i < 7; ++i) nodes[i] = new TreeNode(m_binaryTree->getNextId(), starterKeys[i]);
+        for (int i = 0; i < 7; ++i) {
+            int l = 2 * i + 1, r = 2 * i + 2;
+            if (l < 7) { nodes[i]->left = nodes[l]; nodes[l]->parent = nodes[i]; }
+            if (r < 7) { nodes[i]->right = nodes[r]; nodes[r]->parent = nodes[i]; }
+        }
+        m_binaryTree->setRoot(nodes[0]);
     }
 
     // Seed initial MaxHeap sandbox array
@@ -177,6 +201,8 @@ SandboxScreen::~SandboxScreen() {
     destroyTexts();
     delete m_bgSprite;
     delete m_avlTree;
+    delete m_binaryTree;
+    delete m_bstTree;
     delete m_maxHeap;
 }
 
@@ -192,6 +218,34 @@ void SandboxScreen::refreshAvlLayout(bool animate) {
     m_layout.computeLayout(*m_avlTree, cx, topY, 64.0f, 88.0f);
     if (animate) {
         m_animator.startOperationAnimation(m_layout, m_avlTree->getEventLog());
+    } else {
+        m_animator.snapToTarget(m_layout);
+    }
+}
+
+void SandboxScreen::refreshBinaryLayout(bool animate) {
+    if (animate) {
+        m_animator.capturePreOperationPositions(m_layout);
+    }
+    float cx = m_windowSize.x * 0.5f;
+    float topY = 90.0f;
+    m_layout.computeLayout(m_binaryTree->getRoot(), cx, topY, 64.0f, 88.0f);
+    if (animate) {
+        m_animator.startOperationAnimation(m_layout, m_binaryTree->getEventLog());
+    } else {
+        m_animator.snapToTarget(m_layout);
+    }
+}
+
+void SandboxScreen::refreshBstLayout(bool animate) {
+    if (animate) {
+        m_animator.capturePreOperationPositions(m_layout);
+    }
+    float cx = m_windowSize.x * 0.5f;
+    float topY = 90.0f;
+    m_layout.computeLayout(m_bstTree->getRoot(), cx, topY, 64.0f, 88.0f);
+    if (animate) {
+        m_animator.startOperationAnimation(m_layout, m_bstTree->getEventLog());
     } else {
         m_animator.snapToTarget(m_layout);
     }
@@ -291,8 +345,14 @@ void SandboxScreen::switchMode(int newMode) {
         m_statusBanner = "Max Heap Sandbox: Synchronised Tree + Array View! Click 2 active nodes/cells to swap, or use bottom controls.";
         refreshHeapLayout(false);
         fitHeapView();
-    } else {
-        m_statusBanner = string(modeDisplayName(m_activeMode)) + " mode selected — model hookup pending (AVL & Max Heap are live!).";
+    } else if (m_activeMode == Mode::BinaryTree) {
+        m_statusBanner = "Binary Tree Sandbox: Insert (level-order), Mirror, Traverse, Height/Diameter, Random, or Undo!";
+        refreshBinaryLayout(false);
+        fitAvlView();
+    } else if (m_activeMode == Mode::BST) {
+        m_statusBanner = "BST Sandbox: Insert (no duplicates), Delete, Search, Range Query, Min/Max, Random, or Undo!";
+        refreshBstLayout(false);
+        fitAvlView();
     }
     rebuildDockButtons();
 }
@@ -427,12 +487,25 @@ void SandboxScreen::rebuildDockButtons() {
         addBtn(DOCK_ROT_RIGHT, "Rot Right", isRotateEnabled(false));
         addBtn(DOCK_UNDO,      "Undo",      m_hasUndoSnapshot);
         addBtn(DOCK_FIT,       "Fit",       true);
-    } else {
-        addBtn(DOCK_INSERT, "Insert", false);
-        addBtn(DOCK_DELETE, "Delete", false);
-        addBtn(DOCK_SEARCH, "Search", false);
-        addBtn(DOCK_RANDOM, "Random", false);
-        addBtn(DOCK_CLEAR,  "Clear",  false);
+    } else if (m_activeMode == Mode::BinaryTree) {
+        addBtn(DOCK_INSERT,      "Insert",   true);
+        addBtn(DOCK_BT_TRAVERSE, "Traverse", m_binaryTree->getRoot() != nullptr);
+        addBtn(DOCK_BT_MIRROR,   "Mirror",   m_binaryTree->getRoot() != nullptr);
+        addBtn(DOCK_BT_METRICS,  "H / Diam", m_binaryTree->getRoot() != nullptr);
+        addBtn(DOCK_RANDOM,      "Random",   true);
+        addBtn(DOCK_CLEAR,       "Clear",    true);
+        addBtn(DOCK_UNDO,        "Undo",     m_hasBtUndoSnapshot);
+        addBtn(DOCK_FIT,         "Fit",      true);
+    } else if (m_activeMode == Mode::BST) {
+        addBtn(DOCK_INSERT,     "Insert",   true);
+        addBtn(DOCK_DELETE,     "Delete",   true);
+        addBtn(DOCK_SEARCH,     "Search",   true);
+        addBtn(DOCK_BST_RANGE,  "Range",    m_bstTree->getRoot() != nullptr);
+        addBtn(DOCK_BST_MINMAX, "Min/Max",  m_bstTree->getRoot() != nullptr);
+        addBtn(DOCK_RANDOM,     "Random",   true);
+        addBtn(DOCK_CLEAR,      "Clear",    true);
+        addBtn(DOCK_UNDO,       "Undo",     m_hasBstUndoSnapshot);
+        addBtn(DOCK_FIT,        "Fit",      true);
     }
 
     // Lay out bottom dock buttons cleanly to the right of the input box
@@ -743,6 +816,202 @@ void SandboxScreen::executeDockButton(int btnId) {
         }
         else if (btnId == DOCK_FIT) { fitHeapView(); }
     }
+    else if (m_activeMode == Mode::BinaryTree) {
+        if (btnId == DOCK_INSERT) {
+            if (m_inputBuffer[0] == '\0') {
+                m_statusBanner = "Type a number in the bottom-left box first, then click Insert.";
+                return;
+            }
+            int val = atoi(m_inputBuffer);
+            int snapLen = 0;
+            m_hasBtUndoSnapshot = m_binaryTree->serializeToBuffer(m_btUndoSnapshot, 2048, snapLen);
+            m_animator.capturePreOperationPositions(m_layout);
+            TreeNode* newNode = new TreeNode(m_binaryTree->getNextId(), val);
+            if (m_binaryTree->getRoot() == nullptr) {
+                m_binaryTree->setRoot(newNode);
+            } else {
+                // Level-order insert into first open slot using custom Queue
+                Queue q;
+                q.enqueue(m_binaryTree->getRoot());
+                while (!q.isEmpty()) {
+                    TreeNode* cur = q.dequeue();
+                    if (cur->left == nullptr) { cur->left = newNode; newNode->parent = cur; break; }
+                    if (cur->right == nullptr) { cur->right = newNode; newNode->parent = cur; break; }
+                    q.enqueue(cur->left);
+                    q.enqueue(cur->right);
+                }
+            }
+            m_binaryTree->getEventLog().clear();
+            m_binaryTree->logEvent(EVENT_INSERT, newNode->id, 0, newNode->parent ? newNode->parent->id : 0, EVENT_SIDE_ROOT, val);
+            m_binaryTree->logEvent(EVENT_DONE, newNode->id, 0, 0, EVENT_SIDE_ROOT, val, 1, 0, m_binaryTree->countNodes());
+            m_statusBanner = "Inserted " + to_string(val) + " into Binary Tree (nodes=" + to_string(m_binaryTree->countNodes()) + ").";
+            m_inputBuffer[0] = '\0';
+            updateInputTextDisplay();
+            refreshBinaryLayout(true);
+        }
+        else if (btnId == DOCK_BT_TRAVERSE) {
+            Nodearray pre, in;
+            m_binaryTree->getPreorder(pre, true);
+            m_binaryTree->getInorder(in, true);
+            string preStr = "";
+            for (int i = 0; i < pre.getsize(); ++i) {
+                TreeNode* n = m_binaryTree->findNodeById(pre.getid(i));
+                if (i > 0) preStr += ",";
+                if (n) preStr += to_string(n->key);
+            }
+            m_statusBanner = "Preorder: [" + preStr + "] (animated in order).";
+            m_animator.startOperationAnimation(m_layout, m_binaryTree->getEventLog());
+        }
+        else if (btnId == DOCK_BT_MIRROR) {
+            int snapLen = 0;
+            m_hasBtUndoSnapshot = m_binaryTree->serializeToBuffer(m_btUndoSnapshot, 2048, snapLen);
+            m_animator.capturePreOperationPositions(m_layout);
+            m_binaryTree->mirrorTree();
+            m_statusBanner = "Mirrored Binary Tree! Symmetric: " + string(m_binaryTree->isSymmetric() ? "YES" : "NO");
+            refreshBinaryLayout(true);
+        }
+        else if (btnId == DOCK_BT_METRICS) {
+            m_statusBanner = "Binary Tree -> Nodes: " + to_string(m_binaryTree->countNodes()) +
+                " | Height: " + to_string(m_binaryTree->getHeight()) +
+                " | Diameter: " + to_string(m_binaryTree->getDiameter()) +
+                " | Symmetric: " + string(m_binaryTree->isSymmetric() ? "YES" : "NO");
+        }
+        else if (btnId == DOCK_RANDOM) {
+            int snapLen = 0;
+            m_hasBtUndoSnapshot = m_binaryTree->serializeToBuffer(m_btUndoSnapshot, 2048, snapLen);
+            m_binaryTree->clear();
+            int n = 9;
+            TreeNode* nodes[9];
+            for (int i = 0; i < n; ++i) nodes[i] = new TreeNode(m_binaryTree->getNextId(), 10 + (rand() % 90));
+            for (int i = 0; i < n; ++i) {
+                int l = 2 * i + 1, r = 2 * i + 2;
+                if (l < n) { nodes[i]->left = nodes[l]; nodes[l]->parent = nodes[i]; }
+                if (r < n) { nodes[i]->right = nodes[r]; nodes[r]->parent = nodes[i]; }
+            }
+            m_binaryTree->setRoot(nodes[0]);
+            m_statusBanner = "Generated random 9-node Binary Tree (height=" + to_string(m_binaryTree->getHeight()) + ").";
+            refreshBinaryLayout(false);
+            fitAvlView();
+        }
+        else if (btnId == DOCK_CLEAR) {
+            int snapLen = 0;
+            m_hasBtUndoSnapshot = m_binaryTree->serializeToBuffer(m_btUndoSnapshot, 2048, snapLen);
+            m_binaryTree->clear();
+            m_selectedNodeId = 0;
+            m_statusBanner = "Cleared Binary Tree.";
+            refreshBinaryLayout(false);
+        }
+        else if (btnId == DOCK_UNDO && m_hasBtUndoSnapshot) {
+            if (m_binaryTree->restoreFromBuffer(m_btUndoSnapshot)) {
+                m_statusBanner = "Undid last Binary Tree operation via snapshot.";
+                refreshBinaryLayout(false);
+            }
+        }
+        else if (btnId == DOCK_FIT) { fitAvlView(); }
+    }
+    else if (m_activeMode == Mode::BST) {
+        if (btnId == DOCK_INSERT) {
+            if (m_inputBuffer[0] == '\0') {
+                m_statusBanner = "Type a number in the bottom-left box first, then click Insert.";
+                return;
+            }
+            int val = atoi(m_inputBuffer);
+            int snapLen = 0;
+            m_hasBstUndoSnapshot = m_bstTree->serializeToBuffer(m_bstUndoSnapshot, 2048, snapLen);
+            m_animator.capturePreOperationPositions(m_layout);
+            bool ok = m_bstTree->insert(val);
+            m_duplicateRejected = !ok;
+            m_statusBanner = ok
+                ? ("Inserted " + to_string(val) + " into BST (height=" + to_string(m_bstTree->getHeight()) + ").")
+                : ("DUPLICATE REJECTED: Key " + to_string(val) + " already exists in the BST!");
+            m_inputBuffer[0] = '\0';
+            updateInputTextDisplay();
+            refreshBstLayout(true);
+        }
+        else if (btnId == DOCK_DELETE) {
+            int val = (m_inputBuffer[0] != '\0') ? atoi(m_inputBuffer) : 0;
+            if (m_inputBuffer[0] == '\0' && m_selectedNodeId > 0) {
+                const NodeVisualLayout* nl = m_layout.findNodeById(m_selectedNodeId);
+                if (nl != nullptr) val = nl->key;
+            } else if (m_inputBuffer[0] == '\0') {
+                m_statusBanner = "Type a key or click a node first, then click Delete.";
+                return;
+            }
+            int snapLen = 0;
+            m_hasBstUndoSnapshot = m_bstTree->serializeToBuffer(m_bstUndoSnapshot, 2048, snapLen);
+            m_animator.capturePreOperationPositions(m_layout);
+            bool removed = m_bstTree->remove(val);
+            m_duplicateRejected = false;
+            m_statusBanner = removed
+                ? ("Removed key " + to_string(val) + " from BST.")
+                : ("Key " + to_string(val) + " not found in BST.");
+            m_inputBuffer[0] = '\0';
+            updateInputTextDisplay();
+            refreshBstLayout(true);
+        }
+        else if (btnId == DOCK_SEARCH) {
+            if (m_inputBuffer[0] == '\0') {
+                m_statusBanner = "Type a key to search first.";
+                return;
+            }
+            int val = atoi(m_inputBuffer);
+            m_bstTree->resetStepCount();
+            TreeNode* found = m_bstTree->search(val);
+            m_statusBanner = (found != nullptr)
+                ? ("BST Search(" + to_string(val) + "): FOUND at ID #" + to_string(found->id) + " in " + to_string(m_bstTree->getStepCount()) + " steps.")
+                : ("BST Search(" + to_string(val) + "): NOT FOUND (" + to_string(m_bstTree->getStepCount()) + " steps).");
+            m_animator.startOperationAnimation(m_layout, m_bstTree->getEventLog());
+        }
+        else if (btnId == DOCK_BST_RANGE) {
+            int center = (m_inputBuffer[0] != '\0') ? atoi(m_inputBuffer) : 50;
+            int lo = center - 20;
+            int hi = center + 20;
+            Nodearray res;
+            m_bstTree->rangeQuery(lo, hi, res);
+            string listStr = "";
+            for (int i = 0; i < res.getsize(); ++i) {
+                TreeNode* n = m_bstTree->findNodeById(res.getid(i));
+                if (i > 0) listStr += ", ";
+                if (n) listStr += to_string(n->key);
+            }
+            m_statusBanner = "Range [" + to_string(lo) + ", " + to_string(hi) + "] (" + to_string(res.getsize()) + " found): [" + listStr + "]";
+            m_animator.startOperationAnimation(m_layout, m_bstTree->getEventLog());
+        }
+        else if (btnId == DOCK_BST_MINMAX) {
+            TreeNode* mn = m_bstTree->findMin();
+            TreeNode* mx = m_bstTree->findMax();
+            m_statusBanner = "BST Min=" + (mn ? to_string(mn->key) : "NONE") +
+                " | Max=" + (mx ? to_string(mx->key) : "NONE") +
+                " | Height=" + to_string(m_bstTree->getHeight());
+        }
+        else if (btnId == DOCK_RANDOM) {
+            int snapLen = 0;
+            m_hasBstUndoSnapshot = m_bstTree->serializeToBuffer(m_bstUndoSnapshot, 2048, snapLen);
+            m_bstTree->clear();
+            for (int k = 0; k < 12; ++k) m_bstTree->insert(10 + (rand() % 90));
+            m_duplicateRejected = false;
+            m_statusBanner = "Generated random BST (" + to_string(m_bstTree->countNodes()) + " nodes, height=" + to_string(m_bstTree->getHeight()) + ").";
+            refreshBstLayout(false);
+            fitAvlView();
+        }
+        else if (btnId == DOCK_CLEAR) {
+            int snapLen = 0;
+            m_hasBstUndoSnapshot = m_bstTree->serializeToBuffer(m_bstUndoSnapshot, 2048, snapLen);
+            m_bstTree->clear();
+            m_selectedNodeId = 0;
+            m_duplicateRejected = false;
+            m_statusBanner = "Cleared BST.";
+            refreshBstLayout(false);
+        }
+        else if (btnId == DOCK_UNDO && m_hasBstUndoSnapshot) {
+            if (m_bstTree->restoreFromBuffer(m_bstUndoSnapshot)) {
+                m_duplicateRejected = false;
+                m_statusBanner = "Undid last BST operation via snapshot.";
+                refreshBstLayout(false);
+            }
+        }
+        else if (btnId == DOCK_FIT) { fitAvlView(); }
+    }
 
     rebuildDockButtons();
 }
@@ -753,6 +1022,10 @@ void SandboxScreen::executeDockButton(int btnId) {
 void SandboxScreen::update(float dt) {
     if (m_activeMode == Mode::AVL) {
         m_animator.update(dt, m_avlTree->getEventLog());
+    } else if (m_activeMode == Mode::BinaryTree) {
+        m_animator.update(dt, m_binaryTree->getEventLog());
+    } else if (m_activeMode == Mode::BST) {
+        m_animator.update(dt, m_bstTree->getEventLog());
     } else if (m_activeMode == Mode::MaxHeap) {
         m_heapAnimator.update(dt, m_maxHeap->getEventLog());
         m_heapLayout.computeLayout(
@@ -797,7 +1070,7 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
         } else if (mp.y >= m_canvasY && mp.y <= m_canvasY + m_canvasH &&
                    !(m_modePanelOpen && inRect(mp.x, mp.y, m_modePopupX, m_modePopupY, m_modePopupW, m_modePopupH))) {
             sf::Vector2f wp = window.mapPixelToCoords(sf::Vector2i(event.mouseMove.x, event.mouseMove.y), m_treeView);
-            if (m_activeMode == Mode::AVL) {
+            if (m_activeMode == Mode::AVL || m_activeMode == Mode::BinaryTree || m_activeMode == Mode::BST) {
                 m_hoveredNodeId = m_layout.hitTestNode(wp.x, wp.y);
                 m_hoveredHeapIndex = -1;
             } else if (m_activeMode == Mode::MaxHeap) {
@@ -866,14 +1139,19 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
         // 6. Canvas interaction (between top bar & bottom dock)
         if (mp.y >= m_canvasY && mp.y <= m_canvasY + m_canvasH) {
             sf::Vector2f wp = window.mapPixelToCoords(sf::Vector2i(event.mouseButton.x, event.mouseButton.y), m_treeView);
-            if (m_activeMode == Mode::AVL) {
+            if (m_activeMode == Mode::AVL || m_activeMode == Mode::BinaryTree || m_activeMode == Mode::BST) {
                 int hit = m_layout.hitTestNode(wp.x, wp.y);
                 if (hit > 0) {
                     m_selectedNodeId = hit;
                     const NodeVisualLayout* nl = m_layout.findNodeById(hit);
                     if (nl != nullptr) {
-                        m_statusBanner = "Selected Room [" + to_string(nl->key) + "] (BF=" + to_string(nl->balanceFactor) +
-                            ", sz=" + to_string(nl->size) + "). Click Rot Left / Rot Right or Delete.";
+                        if (m_activeMode == Mode::AVL) {
+                            m_statusBanner = "Selected Room [" + to_string(nl->key) + "] (BF=" + to_string(nl->balanceFactor) +
+                                ", sz=" + to_string(nl->size) + "). Click Rot Left / Rot Right or Delete.";
+                        } else {
+                            m_statusBanner = "Selected Room [" + to_string(nl->key) + "] (h=" + to_string(nl->height) +
+                                ", sz=" + to_string(nl->size) + ").";
+                        }
                     }
                     rebuildDockButtons();
                 } else {
@@ -1015,15 +1293,19 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
                 triggerManualRotation(key == sf::Keyboard::L);
             }
             else if (key == sf::Keyboard::Space) {
-                if (m_activeMode == Mode::AVL) m_animator.togglePause();
-                else if (m_activeMode == Mode::MaxHeap) m_heapAnimator.togglePause();
+                if (m_activeMode == Mode::MaxHeap) m_heapAnimator.togglePause();
+                else m_animator.togglePause();
             }
             else if (key == sf::Keyboard::Left) {
                 if (m_activeMode == Mode::AVL) m_animator.stepBackward(m_avlTree->getEventLog());
+                else if (m_activeMode == Mode::BinaryTree) m_animator.stepBackward(m_binaryTree->getEventLog());
+                else if (m_activeMode == Mode::BST) m_animator.stepBackward(m_bstTree->getEventLog());
                 else if (m_activeMode == Mode::MaxHeap) m_heapAnimator.stepBackward(m_maxHeap->getEventLog());
             }
             else if (key == sf::Keyboard::Right) {
                 if (m_activeMode == Mode::AVL) m_animator.stepForward(m_avlTree->getEventLog());
+                else if (m_activeMode == Mode::BinaryTree) m_animator.stepForward(m_binaryTree->getEventLog());
+                else if (m_activeMode == Mode::BST) m_animator.stepForward(m_bstTree->getEventLog());
                 else if (m_activeMode == Mode::MaxHeap) m_heapAnimator.stepForward(m_maxHeap->getEventLog());
             }
         }
@@ -1052,7 +1334,12 @@ void SandboxScreen::draw(sf::RenderWindow& window) {
         if (m_activeMode == Mode::AVL) {
             window.setView(m_treeView);
             m_renderer.drawTree(window, m_font, m_layout, m_animator, nullptr,
-                m_selectedNodeId, m_hoveredNodeId, false, 0, sf::Vector2f(0.f, 0.f));
+                m_selectedNodeId, m_hoveredNodeId, false, 0, sf::Vector2f(0.f, 0.f), true);
+            window.setView(window.getDefaultView());
+        } else if (m_activeMode == Mode::BinaryTree || m_activeMode == Mode::BST) {
+            window.setView(m_treeView);
+            m_renderer.drawTree(window, m_font, m_layout, m_animator, nullptr,
+                m_selectedNodeId, m_hoveredNodeId, false, 0, sf::Vector2f(0.f, 0.f), false);
             window.setView(window.getDefaultView());
         } else if (m_activeMode == Mode::MaxHeap) {
             window.setView(m_treeView);
@@ -1151,7 +1438,10 @@ void SandboxScreen::draw(sf::RenderWindow& window) {
     if (m_fontLoaded && !m_modePanelOpen) {
         if (m_activeMode == Mode::AVL && m_hoveredNodeId > 0) {
             const NodeVisualLayout* hov = m_layout.findNodeById(m_hoveredNodeId);
-            m_renderer.drawHoverTooltip(window, m_font, hov, m_lastMousePos, m_windowSize);
+            m_renderer.drawHoverTooltip(window, m_font, hov, m_lastMousePos, m_windowSize, true);
+        } else if ((m_activeMode == Mode::BinaryTree || m_activeMode == Mode::BST) && m_hoveredNodeId > 0) {
+            const NodeVisualLayout* hov = m_layout.findNodeById(m_hoveredNodeId);
+            m_renderer.drawHoverTooltip(window, m_font, hov, m_lastMousePos, m_windowSize, false);
         } else if (m_activeMode == Mode::MaxHeap && m_hoveredHeapIndex >= 0) {
             m_renderer.drawHeapHoverTooltip(window, m_font, m_heapLayout, m_hoveredHeapIndex, m_lastMousePos, m_windowSize);
         }

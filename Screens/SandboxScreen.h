@@ -4,6 +4,8 @@
 #include "StartupScreen.h"
 #include "avl.h"
 #include "heap.h"
+#include "binarytree.h"
+#include "bst.h"
 #include "SaveManager.h"
 #include "LayoutEngine.h"
 #include "AnimationController.h"
@@ -61,6 +63,8 @@ private:
 
     void refreshAvlLayout(bool animate);
     void fitAvlView();
+    void refreshBinaryLayout(bool animate);
+    void refreshBstLayout(bool animate);
     void refreshHeapLayout(bool animate);
     void fitHeapView();
     void fitActiveView();
@@ -137,6 +141,14 @@ private:
     bool                m_hasUndoSnapshot;
     LayoutEngine        m_layout;
     AnimationController m_animator;
+
+    // BinaryTree & BST Sandbox Models (Act 1 & Act 2)
+    BinaryTree*         m_binaryTree;
+    char                m_btUndoSnapshot[2048];
+    bool                m_hasBtUndoSnapshot;
+    BST*                m_bstTree;
+    char                m_bstUndoSnapshot[2048];
+    bool                m_hasBstUndoSnapshot;
 
     // MaxHeap Sandbox Model & Visualisation (Act 4)
     MaxHeap*                m_maxHeap;

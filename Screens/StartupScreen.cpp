@@ -4,7 +4,6 @@
 #include <iostream>
 #include <fstream>
 #include <cmath>
-#include <cstdio>
 
 using namespace std;
 
@@ -919,11 +918,10 @@ void StartupScreen::drawLoadingSimulation(sf::RenderWindow& window, float alphaM
             sf::Text::Regular, fb, false, true, 0.0f, sf::Color::Transparent, 1.4f);
 
         int pct = static_cast<int>(m_loadProgress * 100.0f + 0.5f);
-        char pctBuf[16];
-        std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", pct);
-        sf::Vector2f pctSz = GameFonts::measureGartuxText(pctBuf, lblSz, sf::Text::Bold, fb, 1.1f);
+        std::string pctStr = std::to_string(pct) + "%";
+        sf::Vector2f pctSz = GameFonts::measureGartuxText(pctStr, lblSz, sf::Text::Bold, fb, 1.1f);
         GameFonts::drawGartuxText(
-            window, pctBuf,
+            window, pctStr,
             barX + barW - pctSz.x, textY,
             lblSz, scaleAlpha(sf::Color(255, 216, 114, 245), alphaMul),
             sf::Text::Bold, fb, false, true, 0.0f, sf::Color::Transparent, 1.1f);

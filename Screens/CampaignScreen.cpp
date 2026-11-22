@@ -216,39 +216,40 @@ void CampaignScreen::initBackdrop() {
 // All nodes are forced unlocked (no padlocks, no greyed-out nodes).
 // ---------------------------------------------------------------------------
 void CampaignScreen::initMap() {
-    // Act 1 (original coordinates, unimplemented -> NOT_IMPLEMENTED screen)
-    m_nodes[0]  = {1,  640, 2200, ACT_1, -1, CAMPAIGN[0].label, false, true, false, false, 0, {1,  2}};
-    m_nodes[1]  = {2,  370, 1990, ACT_1, -1, CAMPAIGN[0].label, false, true, false, false, 0, {3, -1}};
-    m_nodes[2]  = {3,  830, 1950, ACT_1, -1, CAMPAIGN[0].label, false, true, false, false, 0, {3, -1}};
-    m_nodes[3]  = {4,  575, 1780, ACT_1, -1, CAMPAIGN[0].label, false, true, false, false, 0, {4, -1}};
-    m_nodes[4]  = {5,  640, 1610, ACT_1, -1, CAMPAIGN[0].label, false, true, false, true,  0, {5,  6}};
+    // Act 1 — The Blueprint Wing (5 levels: 1.1 through 1.5)
+    m_nodes[0]  = {1,  640, 2200, ACT_1, CAMPAIGN[0].levelId, CAMPAIGN[0].label, true, true, false, false, 0, {1,  2}};
+    m_nodes[1]  = {2,  370, 1990, ACT_1, CAMPAIGN[1].levelId, CAMPAIGN[1].label, true, true, false, false, 0, {3, -1}};
+    m_nodes[2]  = {3,  830, 1950, ACT_1, CAMPAIGN[2].levelId, CAMPAIGN[2].label, true, true, false, false, 0, {3, -1}};
+    m_nodes[3]  = {4,  575, 1780, ACT_1, CAMPAIGN[3].levelId, CAMPAIGN[3].label, true, true, false, false, 0, {4, -1}};
+    m_nodes[4]  = {5,  640, 1610, ACT_1, CAMPAIGN[4].levelId, CAMPAIGN[4].label, true, true, false, false, 0, {5,  6}};
 
-    // Act 2 (original coordinates, unimplemented -> NOT_IMPLEMENTED screen)
-    m_nodes[5]  = {6,  340, 1420, ACT_2, -1, CAMPAIGN[1].label, false, true, false, false, 0, {7, -1}};
-    m_nodes[6]  = {7,  760, 1375, ACT_2, -1, CAMPAIGN[1].label, false, true, false, false, 0, {7, -1}};
-    m_nodes[7]  = {8,  540, 1210, ACT_2, -1, CAMPAIGN[1].label, false, true, false, false, 0, {8, -1}};
-    m_nodes[8]  = {9,  640, 1040, ACT_2, -1, CAMPAIGN[1].label, false, true, false, true,  0, {9, 10}};
+    // Act 2 — The Sorted Wing / BST (5 levels: 2.1 through 2.5 Boss)
+    m_nodes[5]  = {6,  340, 1420, ACT_2, CAMPAIGN[5].levelId, CAMPAIGN[5].label, true, true, false, false, 0, {7, -1}};
+    m_nodes[6]  = {7,  760, 1395, ACT_2, CAMPAIGN[6].levelId, CAMPAIGN[6].label, true, true, false, false, 0, {8, -1}};
+    m_nodes[7]  = {8,  420, 1235, ACT_2, CAMPAIGN[7].levelId, CAMPAIGN[7].label, true, true, false, false, 0, {9, -1}};
+    m_nodes[8]  = {9,  790, 1200, ACT_2, CAMPAIGN[8].levelId, CAMPAIGN[8].label, true, true, false, false, 0, {9, -1}};
+    m_nodes[9]  = {17, 640, 1040, ACT_2, CAMPAIGN[9].levelId, CAMPAIGN[9].label, true, true, false, true,  0, {10, 11}};
 
-    // Act 3 — 7 levels in exact order: 3.1, 3.2, 3.3, 3.4, 3.4B, 3.5, ENDLESS
-    m_nodes[9]  = {10, 355,  855, ACT_3, CAMPAIGN[2].levelId, CAMPAIGN[2].label, true, true, false, false, 0, {11, -1}};
-    m_nodes[10] = {11, 760,  815, ACT_3, CAMPAIGN[3].levelId, CAMPAIGN[3].label, true, true, false, false, 0, {11, -1}};
-    m_nodes[11] = {12, 540,  660, ACT_3, CAMPAIGN[4].levelId, CAMPAIGN[4].label, true, true, false, false, 0, {12, 13}};
-    m_nodes[12] = {13, 335,  495, ACT_3, CAMPAIGN[5].levelId, CAMPAIGN[5].label, true, true, false, false, 0, {14, -1}};
-    m_nodes[13] = {14, 760,  475, ACT_3, CAMPAIGN[6].levelId, CAMPAIGN[6].label, true, true, false, false, 0, {14, -1}};
-    m_nodes[14] = {15, 640,  285, ACT_3, CAMPAIGN[7].levelId, CAMPAIGN[7].label, true, true, false, true,  0, {15, -1}};
-    m_nodes[15] = {99, 390,  185, ACT_3, CAMPAIGN[8].levelId, CAMPAIGN[8].label, true, true, false, false, 0, {16, -1}};
+    // Act 3 — 7 levels in exact order: 3.1, 3.2, 3.3, 3.4, 3.4B, 3.5, ENDLESS (unchanged coords)
+    m_nodes[10] = {10, 355,  855, ACT_3, CAMPAIGN[10].levelId, CAMPAIGN[10].label, true, true, false, false, 0, {12, -1}};
+    m_nodes[11] = {11, 760,  815, ACT_3, CAMPAIGN[11].levelId, CAMPAIGN[11].label, true, true, false, false, 0, {12, -1}};
+    m_nodes[12] = {12, 540,  660, ACT_3, CAMPAIGN[12].levelId, CAMPAIGN[12].label, true, true, false, false, 0, {13, 14}};
+    m_nodes[13] = {13, 335,  495, ACT_3, CAMPAIGN[13].levelId, CAMPAIGN[13].label, true, true, false, false, 0, {15, -1}};
+    m_nodes[14] = {14, 760,  475, ACT_3, CAMPAIGN[14].levelId, CAMPAIGN[14].label, true, true, false, false, 0, {15, -1}};
+    m_nodes[15] = {15, 640,  285, ACT_3, CAMPAIGN[15].levelId, CAMPAIGN[15].label, true, true, false, true,  0, {16, -1}};
+    m_nodes[16] = {99, 390,  185, ACT_3, CAMPAIGN[16].levelId, CAMPAIGN[16].label, true, true, false, false, 0, {17, -1}};
 
-    // Act 4 — The Heap Fortress (5 levels: 4.1 through 4.5 Boss)
-    m_nodes[16] = {20,  910,  815, ACT_4, CAMPAIGN[9].levelId,  CAMPAIGN[9].label,  true, true, false, false, 0, {17, -1}};
-    m_nodes[17] = {21, 1085,  665, ACT_4, CAMPAIGN[10].levelId, CAMPAIGN[10].label, true, true, false, false, 0, {18, -1}};
-    m_nodes[18] = {22,  910,  515, ACT_4, CAMPAIGN[11].levelId, CAMPAIGN[11].label, true, true, false, false, 0, {19, -1}};
-    m_nodes[19] = {23, 1085,  365, ACT_4, CAMPAIGN[12].levelId, CAMPAIGN[12].label, true, true, false, false, 0, {20, -1}};
-    m_nodes[20] = {24, 1000,  210, ACT_4, CAMPAIGN[13].levelId, CAMPAIGN[13].label, true, true, false, true,  0, {-1, -1}};
+    // Act 4 — The Heap Fortress (5 levels: 4.1 through 4.5 Boss, unchanged coords)
+    m_nodes[17] = {20,  910,  815, ACT_4, CAMPAIGN[17].levelId, CAMPAIGN[17].label, true, true, false, false, 0, {18, -1}};
+    m_nodes[18] = {21, 1085,  665, ACT_4, CAMPAIGN[18].levelId, CAMPAIGN[18].label, true, true, false, false, 0, {19, -1}};
+    m_nodes[19] = {22,  910,  515, ACT_4, CAMPAIGN[19].levelId, CAMPAIGN[19].label, true, true, false, false, 0, {20, -1}};
+    m_nodes[20] = {23, 1085,  365, ACT_4, CAMPAIGN[20].levelId, CAMPAIGN[20].label, true, true, false, false, 0, {21, -1}};
+    m_nodes[21] = {24, 1000,  210, ACT_4, CAMPAIGN[21].levelId, CAMPAIGN[21].label, true, true, false, true,  0, {-1, -1}};
 
-    m_nodeCount = 21;
+    m_nodeCount = 22;
 
-    // Place thief on the first uncompleted Act 3 node (3.1 initially)
-    m_thiefNodeIdx = 9;
+    // Place thief on the first uncompleted node (1.1 initially)
+    m_thiefNodeIdx = 0;
 }
 
 void CampaignScreen::loadProgress() {
@@ -268,8 +269,8 @@ void CampaignScreen::loadProgress() {
         }
     }
 
-    // Thief sits on first uncompleted implemented Act 3 node (or ENDLESS if all done)
-    m_thiefNodeIdx = 9;
+    // Thief sits on first uncompleted implemented node
+    m_thiefNodeIdx = 0;
     for (int i = 0; i < m_nodeCount; ++i) {
         if (m_nodes[i].implemented && !m_nodes[i].isCompleted) {
             m_thiefNodeIdx = i;
@@ -304,7 +305,7 @@ void CampaignScreen::recordLevelCompletion(int levelId, int stars, int score) {
     }
     sm.saveGame("vault_save.dat", data, dummy);
 
-    m_thiefNodeIdx = 9;
+    m_thiefNodeIdx = 0;
     for (int i = 0; i < m_nodeCount; ++i) {
         if (m_nodes[i].implemented && !m_nodes[i].isCompleted) {
             m_thiefNodeIdx = i;
@@ -1060,6 +1061,16 @@ void CampaignScreen::drawQuestionIcon(sf::RenderWindow& window, float cx, float 
 std::string CampaignScreen::getNodeShortLabel(const MapNode& nd) const {
     if (!nd.implemented) return "?";
     switch (nd.levelId) {
+        case 1:  return "1.1";
+        case 2:  return "1.2";
+        case 3:  return "1.3";
+        case 4:  return "1.4";
+        case 5:  return "1.5";
+        case 6:  return "2.1";
+        case 7:  return "2.2";
+        case 8:  return "2.3";
+        case 9:  return "2.4";
+        case 17: return "2.5";
         case 10: return "3.1";
         case 11: return "3.2";
         case 12: return "3.3";
