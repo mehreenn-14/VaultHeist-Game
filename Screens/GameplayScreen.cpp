@@ -1,7 +1,9 @@
 #include "GameplayScreen.h"
 #include "CampaignScreen.h"
 #include "ResultScreen.h"
+#include "PlaceholderScreen.h"
 #include "GameFonts.h"
+#include "GameSettings.h"
 using namespace std;
 
 static bool gpFileExists(const string& path)
@@ -95,10 +97,21 @@ GameplayScreen::GameplayScreen(bool endlessMode)
 		static_cast<float>(GameFonts::UI_WINDOW_WIDTH),
 		static_cast<float>(GameFonts::UI_WINDOW_HEIGHT));
 	m_fontLoaded = false;
-	m_alarmSoundLoaded = m_alarmSoundBuffer.loadFromFile("assets/Audio/alarm_sound.wav");
-	if (m_alarmSoundLoaded)
+	m_alarmSoundLoaded = false;
+	const char* alarmCandidates[] = {
+		"assets/Audio/alarm_sound.wav",
+		"../assets/Audio/alarm_sound.wav",
+		"../../assets/Audio/alarm_sound.wav",
+		"alarm_sound.wav"
+	};
+	for (int i = 0; i < 4; i++)
 	{
-		m_alarmSound.setBuffer(m_alarmSoundBuffer);
+		if (gpFileExists(alarmCandidates[i]) && m_alarmSoundBuffer.loadFromFile(alarmCandidates[i]))
+		{
+			m_alarmSoundLoaded = true;
+			m_alarmSound.setBuffer(m_alarmSoundBuffer);
+			break;
+		}
 	}
 	m_alarmPlayed = false;
 	m_bgSprite = nullptr;
@@ -110,9 +123,11 @@ GameplayScreen::GameplayScreen(bool endlessMode)
 	m_isPaused = false;
 	m_isEndlessScreen = endlessMode;
 	m_hasPreOpSnapshot = false;
+	m_returningFromSettings = false;
 
 	m_campaignScreen = nullptr;
 	m_resultScreen = nullptr;
+	m_settingsScreen = nullptr;
 
 	m_zoomFactor = 1.0f;
 	m_isPanning = false;
@@ -128,7 +143,13 @@ GameplayScreen::GameplayScreen(bool endlessMode)
 	m_dragCurrentWorldPos = sf::Vector2f(0.0f, 0.0f);
 	m_lastMouseScreenPos = sf::Vector2f(0.0f, 0.0f);
 
+	m_isDraggingToken = false;
+	m_draggedTokenIndex = -1;
+	m_dragTokenScreenPos = sf::Vector2f(0.0f, 0.0f);
+
 	m_showHintBanner = false;
+	m_showAct25Cutscene = false;
+	m_act25CutsceneDismissed = false;
 	m_showInstructionPopup = false;
 	m_popupBtnHovered = false;
 	m_popupBtnPressed = false;
@@ -149,14 +170,21 @@ GameplayScreen::GameplayScreen(bool endlessMode)
 	m_hoveredOpAction = PANEL_ACT_NONE;
 	m_hoveredToolBtn = -1;
 
-	m_scrubberX = 950.0f;
+	m_speedSliderX = 950.0f;
+	m_speedSliderY = 860.0f;
+	m_speedSliderW = 130.0f;
+	m_speedSliderH = 14.0f;
+	m_isDraggingSpeed = false;
+
+	m_scrubberX = 1100.0f;
 	m_scrubberY = 860.0f;
-	m_scrubberW = 600.0f;
+	m_scrubberW = 470.0f;
 	m_scrubberH = 14.0f;
 	m_isDraggingScrubber = false;
 
 	m_nextScreen = ScreenID::NONE;
 	m_endDelayTimer = 0.0f;
+	m_endTransitionSent = false;
 
 	loadFont();
 	loadBackground("act3.jpg");
@@ -179,10 +207,31 @@ GameplayScreen::~GameplayScreen()
 	delete m_bgSprite;
 }
 
-void GameplayScreen::bindScreens(CampaignScreen* campaign, ResultScreen* result)
+void GameplayScreen::bindScreens(CampaignScreen* campaign, ResultScreen* result, PlaceholderScreen* settings)
 {
 	m_campaignScreen = campaign;
 	m_resultScreen = result;
+	m_settingsScreen = settings;
+}
+
+void GameplayScreen::resetInteractionState()
+{
+	m_selectedNodeId = 0;
+	m_hoveredNodeId = 0;
+	m_hoveredHeapIndex = -1;
+	m_isDraggingNode = false;
+	m_draggedNodeId = 0;
+	m_isDraggingToken = false;
+	m_draggedTokenIndex = -1;
+	m_isPanning = false;
+	m_isDraggingScrubber = false;
+	m_isDraggingSpeed = false;
+	m_hoveredOpAction = PANEL_ACT_NONE;
+	m_hoveredToolBtn = -1;
+	if (m_levelManager != nullptr)
+	{
+		m_levelManager->setHeapSelectedIndex(-1);
+	}
 }
 
 LevelManager* GameplayScreen::getLevelManager()
@@ -209,11 +258,13 @@ bool GameplayScreen::loadFont()
 	const char* candidates[] = {
 		"assets/Fonts/SuperShiny-0v0rG.ttf",
 		"SuperShiny-0v0rG.ttf",
+		"../assets/Fonts/SuperShiny-0v0rG.ttf",
+		"../../assets/Fonts/SuperShiny-0v0rG.ttf",
 		"assets/Fonts/WormholeTypewriter-q2P3d.ttf",
 		"C:/Windows/Fonts/segoeui.ttf",
 		"C:/Windows/Fonts/arial.ttf"
 	};
-	for (int i = 0; i < 5; i++)
+	for (int i = 0; i < 7; i++)
 	{
 		if (gpFileExists(candidates[i]) && m_font.loadFromFile(candidates[i]))
 		{
@@ -226,8 +277,13 @@ bool GameplayScreen::loadFont()
 
 bool GameplayScreen::loadBackground(const string& path)
 {
-	string candidates[2] = { path, "assets/Backgrounds/" + path };
-	for (int i = 0; i < 2; i++)
+	string candidates[4] = {
+		path,
+		"assets/Backgrounds/" + path,
+		"../assets/Backgrounds/" + path,
+		"../../assets/Backgrounds/" + path
+	};
+	for (int i = 0; i < 4; i++)
 	{
 		if (gpFileExists(candidates[i]) && m_bgTexture.loadFromFile(candidates[i]))
 		{
@@ -247,18 +303,22 @@ void GameplayScreen::startCampaignLevel(int levelId)
 	m_alarmPlayed = false;
 	m_hasPreOpSnapshot = false;
 	m_levelManager->startLevelById(levelId);
-	m_selectedNodeId = 0;
-	m_hoveredNodeId = 0;
-	m_hoveredHeapIndex = -1;
-	m_isDraggingNode = false;
-	m_draggedNodeId = 0;
+	resetInteractionState();
 	m_showHintBanner = false;
+	m_showAct25Cutscene = false;
+	m_act25CutsceneDismissed = false;
 	m_showInstructionPopup = true;
 	m_popupBtnHovered = false;
 	m_popupBtnPressed = false;
 	m_isPaused = false;
+	m_returningFromSettings = false;
 	m_nextScreen = ScreenID::NONE;
 	m_endDelayTimer = 0.0f;
+	m_endTransitionSent = false;
+
+	float defSpd = GameSettings::get().defaultAnimSpeed;
+	m_animator.setPlaybackSpeed(defSpd);
+	m_heapAnimator.setPlaybackSpeed(defSpd);
 
 	refreshTreeLayout(false);
 	fitTreeToView();
@@ -340,7 +400,7 @@ void GameplayScreen::fitTreeToView()
 	float scaleY = treeH / canvasH;
 	float scale = scaleX > scaleY ? scaleX : scaleY;
 	if (scale < 0.85f) scale = 0.85f;
-	if (scale > 4.5f) scale = 4.5f;
+	if (scale > 25.0f) scale = 25.0f;
 
 	m_zoomFactor = scale;
 	m_treeView.setSize(m_windowSize.x * m_zoomFactor, m_windowSize.y * m_zoomFactor);
@@ -392,7 +452,12 @@ void GameplayScreen::updateLayout(float winW, float winH)
 		startX += m_toolBtnW[i] + 10.0f;
 	}
 
-	m_scrubberX = startX + 16.0f;
+	m_speedSliderX = startX + 12.0f;
+	m_speedSliderY = btnY + 18.0f;
+	m_speedSliderW = 115.0f;
+	m_speedSliderH = 14.0f;
+
+	m_scrubberX = m_speedSliderX + m_speedSliderW + 20.0f;
 	m_scrubberY = btnY + 18.0f;
 	m_scrubberW = winW - m_scrubberX - 24.0f;
 	if (m_scrubberW < 140.0f) m_scrubberW = 140.0f;
@@ -428,7 +493,7 @@ void GameplayScreen::executePanelAction(int actionId)
 	{
 		if (m_levelManager->undoLastAction())
 		{
-			m_selectedNodeId = 0;
+			resetInteractionState();
 			if (m_levelManager->isCurrentLevelHeap())
 			{
 				refreshTreeLayout(false);
@@ -441,10 +506,15 @@ void GameplayScreen::executePanelAction(int actionId)
 	}
 	else if (actionId == PANEL_ACT_RESET)
 	{
+		stopAlarmSound();
+		m_alarmPlayed = false;
 		m_hasPreOpSnapshot = false;
+		m_endDelayTimer = 0.0f;
+		m_endTransitionSent = false;
+		m_showAct25Cutscene = false;
+		m_act25CutsceneDismissed = false;
 		m_levelManager->resetCurrentLevel();
-		m_selectedNodeId = 0;
-		m_hoveredHeapIndex = -1;
+		resetInteractionState();
 		refreshTreeLayout(false);
 		fitTreeToView();
 	}
@@ -633,6 +703,25 @@ void GameplayScreen::update(float dt)
 			{
 				executeToolbarButton(2);
 			}
+			else if (act == PauseAction::SaveGame)
+			{
+				GameSaveData data;
+				AVLTree dummyTree;
+				MaxHeap dummyHeap;
+				m_levelManager->getSaveManager().loadGame("vault_save.txt", data, dummyTree, dummyHeap);
+				m_levelManager->getSaveManager().saveGame("vault_save.txt", data,
+					*m_levelManager->getTree(), *m_levelManager->getHeap());
+				m_levelManager->setStatusMessage("Vault progress and state saved to vault_save.txt!");
+			}
+			else if (act == PauseAction::Settings)
+			{
+				if (m_settingsScreen != nullptr)
+				{
+					m_settingsScreen->setReturnScreen(m_isEndlessScreen ? ScreenID::ENDLESS : ScreenID::GAMEPLAY);
+					m_returningFromSettings = true;
+					m_nextScreen = ScreenID::SETTINGS;
+				}
+			}
 			else if (act == PauseAction::QuitToMap)
 			{
 				executePanelAction(PANEL_ACT_BACK_TO_MAP);
@@ -641,7 +730,7 @@ void GameplayScreen::update(float dt)
 		return;
 	}
 
-	if (m_showInstructionPopup)
+	if (m_showInstructionPopup || m_showAct25Cutscene)
 	{
 		return;
 	}
@@ -654,7 +743,7 @@ void GameplayScreen::update(float dt)
 
 	if (m_levelManager->updateStageTransition(dt))
 	{
-		m_selectedNodeId = 0;
+		resetInteractionState();
 		fitTreeToView();
 	}
 
@@ -672,8 +761,8 @@ void GameplayScreen::update(float dt)
 		m_animator.update(dt, m_levelManager->getActiveTreeLog());
 	}
 
-	// Check win / lose transitions — reuse existing ResultScreen for both win and fail states
-	if (m_levelManager->isLevelWon())
+	// Check win / lose transitions (one-shot guarded by m_endTransitionSent)
+	if (m_levelManager->isLevelWon() && !m_endTransitionSent)
 	{
 		// Wait for heap sort animation to finish playing before transitioning on Act 4 win
 		if (!m_levelManager->isCurrentLevelHeap() || !m_heapAnimator.isAnimating())
@@ -682,6 +771,14 @@ void GameplayScreen::update(float dt)
 		}
 		if (m_endDelayTimer >= 0.95f)
 		{
+			// Manual §1.2: Narrative transition cutscene after defeating Act 2.5 Boss
+			if (def != nullptr && def->mode == LEVEL_MODE_BST_BOSS && !m_act25CutsceneDismissed)
+			{
+				m_showAct25Cutscene = true;
+				return;
+			}
+
+			m_endTransitionSent = true;
 			const ScoreSystem& sc = m_levelManager->getScoreSystem();
 			int stars = sc.calculateStars();
 			int score = sc.calculateScore();
@@ -692,8 +789,13 @@ void GameplayScreen::update(float dt)
 			int nextId = m_levelManager->getNextLevelId();
 			bool isEndless = (def != nullptr && def->mode == LEVEL_MODE_ENDLESS);
 			string lvlName = def != nullptr ? def->name : "ACT 3 LEVEL";
-			string sortedArr = (m_levelManager->isCurrentLevelHeap() && m_levelManager->getHeap()->getSortedCount() > 0)
-				? m_levelManager->getSortedArrayString() : "";
+			string sortedArr = "";
+			if (m_levelManager->isCurrentLevelHeap() && m_levelManager->getHeap()->getSortedCount() > 0)
+			{
+				sortedArr = (def != nullptr && def->mode == LEVEL_MODE_HEAP_BOSS)
+					? m_levelManager->getSortedArrayString()
+					: m_levelManager->getSortedSliceString();
+			}
 			string badge = m_levelManager->hasFinalVaultBadge() ? "Final Vault Unlocked" : "";
 
 			if (m_campaignScreen != nullptr && def != nullptr)
@@ -709,11 +811,11 @@ void GameplayScreen::update(float dt)
 			m_nextScreen = ScreenID::RESULT;
 		}
 	}
-	else if (m_levelManager->isLevelFailed())
+	else if (m_levelManager->isLevelFailed() && !m_endTransitionSent)
 	{
 		if (!m_alarmPlayed)
 		{
-			if (m_alarmSoundLoaded)
+			if (m_alarmSoundLoaded && GameSettings::get().sfxEnabled)
 			{
 				m_alarmSound.play();
 			}
@@ -722,16 +824,21 @@ void GameplayScreen::update(float dt)
 		m_endDelayTimer += dt;
 		if (m_endDelayTimer >= 0.95f)
 		{
+			m_endTransitionSent = true;
 			const ScoreSystem& sc = m_levelManager->getScoreSystem();
-			int score = sc.calculateScore();
+			bool isEndless = (def != nullptr && def->mode == LEVEL_MODE_ENDLESS);
+			int score = isEndless ? m_levelManager->calculateEndlessScore() : sc.calculateScore();
 			int steps = sc.getAlarmSteps();
 			int opt = sc.getOptimalSteps();
 			int penalties = sc.getPenaltyCount();
 			int curId = (def != nullptr) ? def->levelId : 10;
 			int nextId = m_levelManager->getNextLevelId();
-			bool isEndless = (def != nullptr && def->mode == LEVEL_MODE_ENDLESS);
 			string lvlName = def != nullptr ? def->name : "ACT 3 LEVEL";
 
+			if (isEndless && m_campaignScreen != nullptr)
+			{
+				m_campaignScreen->recordLevelCompletion(99, 0, score);
+			}
 			if (m_resultScreen != nullptr)
 			{
 				m_resultScreen->setResult(score, steps, opt, 0, lvlName.c_str(), penalties,
@@ -750,9 +857,23 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 		return;
 	}
 
-	if (m_showInstructionPopup)
+	if (m_showInstructionPopup || m_showAct25Cutscene)
 	{
 		float btnR = m_popupBtnH * 0.5f;
+		auto dismissOverlay = [&]() {
+			if (m_showAct25Cutscene)
+			{
+				m_showAct25Cutscene = false;
+				m_act25CutsceneDismissed = true;
+			}
+			else
+			{
+				m_showInstructionPopup = false;
+			}
+			m_popupBtnHovered = false;
+			m_popupBtnPressed = false;
+		};
+
 		if (event.type == sf::Event::MouseMoved)
 		{
 			sf::Vector2f mp = window.mapPixelToCoords(sf::Vector2i(event.mouseMove.x, event.mouseMove.y));
@@ -771,18 +892,17 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 			m_popupBtnHovered = inside;
 			if (m_popupBtnPressed && inside)
 			{
-				m_showInstructionPopup = false;
-				m_popupBtnHovered = false;
+				dismissOverlay();
 			}
 			m_popupBtnPressed = false;
 		}
 		else if (event.type == sf::Event::KeyPressed)
 		{
-			if (event.key.code == sf::Keyboard::Return || event.key.code == sf::Keyboard::Space)
+			if (event.key.code == sf::Keyboard::Return ||
+				event.key.code == sf::Keyboard::Space ||
+				event.key.code == sf::Keyboard::Escape)
 			{
-				m_showInstructionPopup = false;
-				m_popupBtnHovered = false;
-				m_popupBtnPressed = false;
+				dismissOverlay();
 			}
 		}
 		return;
@@ -792,6 +912,23 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 	{
 		sf::Vector2f screenPos = window.mapPixelToCoords(sf::Vector2i(event.mouseMove.x, event.mouseMove.y));
 		m_lastMouseScreenPos = screenPos;
+
+		if (m_isDraggingToken)
+		{
+			m_dragTokenScreenPos = screenPos;
+			return;
+		}
+
+		if (m_isDraggingSpeed)
+		{
+			float ratio = (screenPos.x - m_speedSliderX) / (m_speedSliderW > 1.0f ? m_speedSliderW : 1.0f);
+			if (ratio < 0.0f) ratio = 0.0f;
+			if (ratio > 1.0f) ratio = 1.0f;
+			float spd = 0.25f + ratio * 2.75f;
+			m_animator.setPlaybackSpeed(spd);
+			m_heapAnimator.setPlaybackSpeed(spd);
+			return;
+		}
 
 		// Check shared Operation Panel button hover
 		PanelButtonRect buttons[MAX_PANEL_BUTTONS];
@@ -896,7 +1033,21 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 				}
 			}
 
-			// 3. Check scrubber bar
+			// 3a. Check speed slider bar
+			if (screenPos.x >= m_speedSliderX && screenPos.x <= m_speedSliderX + m_speedSliderW &&
+				screenPos.y >= m_speedSliderY - 6.0f && screenPos.y <= m_speedSliderY + m_speedSliderH + 6.0f)
+			{
+				m_isDraggingSpeed = true;
+				float ratio = (screenPos.x - m_speedSliderX) / (m_speedSliderW > 1.0f ? m_speedSliderW : 1.0f);
+				if (ratio < 0.0f) ratio = 0.0f;
+				if (ratio > 1.0f) ratio = 1.0f;
+				float spd = 0.25f + ratio * 2.75f;
+				m_animator.setPlaybackSpeed(spd);
+				m_heapAnimator.setPlaybackSpeed(spd);
+				return;
+			}
+
+			// 3b. Check scrubber bar
 			if (screenPos.x >= m_scrubberX && screenPos.x <= m_scrubberX + m_scrubberW &&
 				screenPos.y >= m_scrubberY - 6.0f && screenPos.y <= m_scrubberY + m_scrubberH + 6.0f)
 			{
@@ -911,6 +1062,36 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 					m_animator.setScrubberProgress(p, m_levelManager->getActiveTreeLog());
 				}
 				return;
+			}
+
+			// 3c. Check Level 1.2 Room Token Tray on canvas bottom
+			const LevelDefinition* curDef = m_levelManager->getCurrentLevelDef();
+			if (curDef != nullptr && curDef->mode == LEVEL_MODE_RECONSTRUCT)
+			{
+				int tokCount = m_levelManager->getAct1TokenCount();
+				if (tokCount > 0)
+				{
+					float leftEdge = m_opPanelX + m_opPanelW + 16.0f;
+					float rightEdge = m_windowSize.x - m_eventLogW - 32.0f;
+					float trayCenterX = (leftEdge + rightEdge) * 0.5f;
+					float tokW = 54.0f, tokH = 42.0f, tokGap = 10.0f;
+					float rowW = static_cast<float>(tokCount) * tokW + static_cast<float>(tokCount - 1) * tokGap;
+					float startX = trayCenterX - rowW * 0.5f;
+					float tokY = m_windowSize.y - 126.0f;
+					for (int i = 0; i < tokCount; i++)
+					{
+						if (m_levelManager->isAct1TokenPlaced(i)) continue;
+						float tx = startX + static_cast<float>(i) * (tokW + tokGap);
+						if (screenPos.x >= tx && screenPos.x <= tx + tokW &&
+							screenPos.y >= tokY && screenPos.y <= tokY + tokH)
+						{
+							m_isDraggingToken = true;
+							m_draggedTokenIndex = i;
+							m_dragTokenScreenPos = screenPos;
+							return;
+						}
+					}
+				}
 			}
 
 			// 4. Ignore clicks inside the Operation Panel background, Event Log background, or HUD/toolbar
@@ -969,14 +1150,73 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 		if (event.mouseButton.button == sf::Mouse::Left)
 		{
 			m_isDraggingScrubber = false;
+			m_isDraggingSpeed = false;
 			sf::Vector2f worldPos = window.mapPixelToCoords(sf::Vector2i(event.mouseButton.x, event.mouseButton.y), m_treeView);
+
+			// Level 1.2 Room Token Drop onto Root Slot or Left/Right Child Slot
+			if (m_isDraggingToken && m_draggedTokenIndex >= 0)
+			{
+				int tokKey = m_levelManager->getAct1TokenKey(m_draggedTokenIndex);
+				m_isDraggingToken = false;
+				m_draggedTokenIndex = -1;
+
+				if (m_layout.getNodeCount() == 0)
+				{
+					// Root slot placement
+					if (m_levelManager->handleAct1PlaceToken(tokKey, 0, true))
+					{
+						fitTreeToView();
+					}
+				}
+				else
+				{
+					int bestParentId = 0;
+					bool bestAsLeft = true;
+					float bestDistSq = 56.0f * 56.0f;
+					for (int i = 0; i < m_layout.getNodeCount(); i++)
+					{
+						const NodeVisualLayout* nl = m_layout.getNodeAt(i);
+						if (nl == nullptr) continue;
+						if (nl->leftId == 0)
+						{
+							float sx = nl->x - 52.0f;
+							float sy = nl->y + 82.0f;
+							float d2 = (worldPos.x - sx) * (worldPos.x - sx) + (worldPos.y - sy) * (worldPos.y - sy);
+							if (d2 < bestDistSq) { bestDistSq = d2; bestParentId = nl->id; bestAsLeft = true; }
+						}
+						if (nl->rightId == 0)
+						{
+							float sx = nl->x + 52.0f;
+							float sy = nl->y + 82.0f;
+							float d2 = (worldPos.x - sx) * (worldPos.x - sx) + (worldPos.y - sy) * (worldPos.y - sy);
+							if (d2 < bestDistSq) { bestDistSq = d2; bestParentId = nl->id; bestAsLeft = false; }
+						}
+					}
+					if (bestParentId == 0)
+					{
+						int dropNode = m_layout.hitTestNode(worldPos.x, worldPos.y);
+						const NodeVisualLayout* nl = (dropNode != 0) ? m_layout.findNodeById(dropNode) : nullptr;
+						if (nl != nullptr)
+						{
+							bestParentId = nl->id;
+							bestAsLeft = (worldPos.x < nl->x);
+						}
+					}
+					if (bestParentId != 0)
+					{
+						m_levelManager->handleAct1PlaceToken(tokKey, bestParentId, bestAsLeft);
+					}
+				}
+				return;
+			}
 
 			// Drag-to-rotate: drag a child/subtree onto its parent pivot OR drag pivot horizontally
 			if (m_isDraggingNode && m_draggedNodeId != 0)
 			{
 				const LevelDefinition* def = m_levelManager->getCurrentLevelDef();
 				bool allowDragRotate = (def != nullptr &&
-					(def->mode == LEVEL_MODE_SINGLE_ROT || def->mode == LEVEL_MODE_DOUBLE_ROT));
+					(def->mode == LEVEL_MODE_SINGLE_ROT ||
+					 (def->mode == LEVEL_MODE_DOUBLE_ROT && m_levelManager->getDoubleRotStep() > 0)));
 				if (allowDragRotate)
 				{
 					int dropTarget = m_layout.hitTestNode(worldPos.x, worldPos.y);
@@ -1007,6 +1247,16 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 	}
 	else if (event.type == sf::Event::MouseWheelScrolled)
 	{
+		sf::Vector2f screenPos = window.mapPixelToCoords(
+			sf::Vector2i(event.mouseWheelScroll.x, event.mouseWheelScroll.y));
+		if (screenPos.x < m_opPanelX + m_opPanelW ||
+			screenPos.x > m_windowSize.x - m_eventLogW - 16.0f ||
+			screenPos.y < m_hudHeight ||
+			screenPos.y > m_windowSize.y - 68.0f)
+		{
+			return;
+		}
+
 		if (event.mouseWheelScroll.delta > 0)
 		{
 			m_zoomFactor *= 0.88f;
@@ -1016,7 +1266,7 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 			m_zoomFactor *= 1.14f;
 		}
 		if (m_zoomFactor < 0.4f) m_zoomFactor = 0.4f;
-		if (m_zoomFactor > 5.0f) m_zoomFactor = 5.0f;
+		if (m_zoomFactor > 25.0f) m_zoomFactor = 25.0f;
 		m_treeView.setSize(m_windowSize.x * m_zoomFactor, m_windowSize.y * m_zoomFactor);
 	}
 	else if (event.type == sf::Event::KeyPressed)
@@ -1050,6 +1300,7 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 		{
 			fitTreeToView();
 		}
+#ifdef _DEBUG
 		else if (event.key.code == sf::Keyboard::Num1) startCampaignLevel(10); // 3.1
 		else if (event.key.code == sf::Keyboard::Num2) startCampaignLevel(11); // 3.2
 		else if (event.key.code == sf::Keyboard::Num3) startCampaignLevel(12); // 3.3
@@ -1062,6 +1313,7 @@ void GameplayScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
 		else if (event.key.code == sf::Keyboard::F3) startCampaignLevel(22); // 4.3
 		else if (event.key.code == sf::Keyboard::F4) startCampaignLevel(23); // 4.4
 		else if (event.key.code == sf::Keyboard::F5) startCampaignLevel(24); // 4.5 Boss
+#endif
 	}
 }
 
@@ -1161,14 +1413,15 @@ void GameplayScreen::drawHUD(sf::RenderWindow& window)
 			GameFonts::scaleFont(13u), sf::Color::White, sf::Text::Bold, m_font, false, false);
 	}
 
-	// Hint banner
+	// Hint banner (stacked cleanly below Duplicate banner when both are active)
 	if (m_showHintBanner && def != nullptr)
 	{
 		float hintX = m_opPanelX + m_opPanelW + 16.0f;
+		float hintY = m_hudHeight + (m_levelManager->wasDuplicateRejected() ? 48.0f : 8.0f);
 		float hintW = m_windowSize.x - m_eventLogW - 32.0f - hintX;
 		if (hintW < 420.0f) hintW = 420.0f;
 		sf::RectangleShape hintBanner(sf::Vector2f(hintW, 36.0f));
-		hintBanner.setPosition(hintX, m_hudHeight + 8.0f);
+		hintBanner.setPosition(hintX, hintY);
 		hintBanner.setFillColor(sf::Color(35, 55, 95, 242));
 		hintBanner.setOutlineThickness(1.6f);
 		hintBanner.setOutlineColor(sf::Color(255, 215, 80));
@@ -1176,7 +1429,7 @@ void GameplayScreen::drawHUD(sf::RenderWindow& window)
 
 		GameFonts::drawGartuxText(window,
 			"HINT (-1 Star Cap): " + def->hint,
-			hintX + 12.0f, m_hudHeight + 14.0f,
+			hintX + 12.0f, hintY + 6.0f,
 			GameFonts::scaleFont(13u), sf::Color(255, 230, 130), sf::Text::Regular, m_font, false, false);
 	}
 }
@@ -1187,7 +1440,7 @@ void GameplayScreen::drawEventLogPanel(sf::RenderWindow& window)
 	const sf::Font* bodyFont = GameFonts::manlineSlabsFont();
 	const sf::Font& subFont = (bodyFont != nullptr) ? *bodyFont : m_font;
 
-	const unsigned int eventFontSize = isHeap ? 15u : 18u;
+	const unsigned int eventFontSize = GameFonts::scaleFont(isHeap ? 11u : 13u);
 	const float rowStep = 26.0f;
 	float panelY = m_opPanelY;
 	float panelH = m_opPanelH;
@@ -1207,32 +1460,7 @@ void GameplayScreen::drawEventLogPanel(sf::RenderWindow& window)
 		if (startIdx + maxLines > count) startIdx = count - maxLines;
 	}
 
-	// Ensure panel is wide enough so no visible event line clips
-	float panelW = 420.0f;
-	if (m_fontLoaded)
-	{
-		for (int i = startIdx; i < count && (i - startIdx) < maxLines; i++)
-		{
-			string lineStr = "";
-			if (isHeap)
-			{
-				const HeapEvent* hev = heapLog.getEvent(i);
-				if (hev == nullptr) continue;
-				lineStr = to_string(i + 1) + ". " + m_heapAnimator.formatEventDescription(hev);
-			}
-			else
-			{
-				const AVLTreeEvent* ev = treeLog.getEvent(i);
-				if (ev == nullptr) continue;
-				lineStr = to_string(i + 1) + ". " + m_animator.formatEventDescription(ev, m_layout);
-			}
-			float neededW = GameFonts::measureGartuxText(lineStr, eventFontSize, sf::Text::Bold, m_font).x + 32.0f;
-			if (neededW > panelW) panelW = neededW;
-		}
-		float maxAllowedW = m_windowSize.x * 0.36f;
-		if (panelW > maxAllowedW) panelW = maxAllowedW;
-	}
-	m_eventLogW = panelW;
+	float panelW = m_eventLogW;
 	float panelX = m_windowSize.x - panelW - 16.0f;
 
 	sf::RectangleShape panel(sf::Vector2f(panelW, panelH));
@@ -1392,6 +1620,29 @@ void GameplayScreen::drawToolbar(sf::RenderWindow& window)
 			sf::Color::White, sf::Text::Bold, m_font, true, true);
 	}
 
+	// Draggable Speed Slider (0.25x..3.0x)
+	sf::RectangleShape spdBg(sf::Vector2f(m_speedSliderW, m_speedSliderH));
+	spdBg.setPosition(m_speedSliderX, m_speedSliderY);
+	spdBg.setFillColor(sf::Color(35, 42, 72, 230));
+	spdBg.setOutlineThickness(1.2f);
+	spdBg.setOutlineColor(sf::Color(170, 185, 230, 185));
+	window.draw(spdBg);
+
+	float curSpd = m_levelManager->isCurrentLevelHeap()
+		? m_heapAnimator.getPlaybackSpeed()
+		: m_animator.getPlaybackSpeed();
+	float spdRatio = (curSpd - 0.25f) / 2.75f;
+	if (spdRatio < 0.0f) spdRatio = 0.0f;
+	if (spdRatio > 1.0f) spdRatio = 1.0f;
+	sf::RectangleShape spdFill(sf::Vector2f(m_speedSliderW * spdRatio, m_speedSliderH));
+	spdFill.setPosition(m_speedSliderX, m_speedSliderY);
+	spdFill.setFillColor(sf::Color(245, 200, 90, 235));
+	window.draw(spdFill);
+
+	GameFonts::drawGartuxText(window, "SPEED SLIDER",
+		m_speedSliderX, m_speedSliderY - 19.0f, GameFonts::scaleFont(10u),
+		sf::Color(195, 210, 245), sf::Text::Regular, m_font, false, false);
+
 	// Scrubber bar
 	sf::RectangleShape scrubBg(sf::Vector2f(m_scrubberW, m_scrubberH));
 	scrubBg.setPosition(m_scrubberX, m_scrubberY);
@@ -1421,8 +1672,6 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 	int mode = (def != nullptr) ? def->mode : LEVEL_MODE_BADGES;
 	string levelTitle = (def != nullptr && !def->name.empty()) ? def->name : "ACT 3 - THE ARCHITECT'S WING";
 
-	const sf::Font* titleFontPtr = GameFonts::titleFont();
-	const sf::Font& titleFont = (titleFontPtr != nullptr) ? *titleFontPtr : m_font;
 	const sf::Font* subtitleFontPtr = GameFonts::manlineSlabsFont();
 	const sf::Font& subtitleFont = (subtitleFontPtr != nullptr) ? *subtitleFontPtr : m_font;
 
@@ -1714,9 +1963,215 @@ void GameplayScreen::drawInstructionPopup(sf::RenderWindow& window)
 		GameFonts::scaleFont(18u), sf::Color::White, sf::Text::Bold, m_font, true, true);
 }
 
+void GameplayScreen::drawAct25Cutscene(sf::RenderWindow& window)
+{
+	if (!m_fontLoaded) return;
+
+	const sf::Font* subtitleFontPtr = GameFonts::manlineSlabsFont();
+	const sf::Font& subtitleFont = (subtitleFontPtr != nullptr) ? *subtitleFontPtr : m_font;
+
+	float cx = m_popupCardX;
+	float cy = m_popupCardY;
+	float cw = m_popupCardW;
+	float ch = m_popupCardH;
+	float cardR = 22.0f;
+
+	sf::VertexArray outerFrameVA, cardBodyVA, cardOutlineVA;
+	UIProcedural::buildRoundedRectangle(outerFrameVA,
+		cx - 6.0f, cy - 6.0f, cw + 12.0f, ch + 12.0f, cardR + 4.0f,
+		sf::Color(10, 13, 28, 255), sf::Color(10, 13, 28, 255), 14);
+	UIProcedural::buildRoundedRectangle(cardBodyVA,
+		cx, cy, cw, ch, cardR,
+		sf::Color(18, 22, 48, 255), sf::Color(28, 32, 66, 255), 14);
+	UIProcedural::buildRoundedRectangleOutline(cardOutlineVA,
+		cx, cy, cw, ch, cardR, 3.0f,
+		sf::Color(245, 200, 90, 255), sf::Color(75, 225, 135, 255), 14);
+	window.draw(outerFrameVA);
+	window.draw(cardBodyVA);
+	window.draw(cardOutlineVA);
+
+	float centerX = cx + cw * 0.5f;
+
+	sf::Text heading("THE ARCHITECT'S EPIPHANY", subtitleFont, GameFonts::scaleFont(28u));
+	heading.setStyle(sf::Text::Bold);
+	heading.setFillColor(sf::Color(245, 200, 90, 255));
+	sf::FloatRect hb = heading.getLocalBounds();
+	heading.setOrigin(hb.left + hb.width * 0.5f, hb.top);
+	heading.setPosition(centerX, cy + 22.0f);
+	window.draw(heading);
+
+	sf::Text sub("WHY PLAIN BSTs FAIL & WHY AVL SELF-BALANCING IS ESSENTIAL", subtitleFont, GameFonts::scaleFont(14u));
+	sub.setStyle(sf::Text::Bold);
+	sub.setFillColor(sf::Color(75, 225, 135, 255));
+	sf::FloatRect sb = sub.getLocalBounds();
+	sub.setOrigin(sb.left + sb.width * 0.5f, sb.top);
+	sub.setPosition(centerX, cy + 70.0f);
+	window.draw(sub);
+
+	float boxX = cx + 36.0f;
+	float boxW = cw - 72.0f;
+	float boxY = cy + 114.0f;
+	float boxH = 382.0f;
+	sf::RectangleShape storyBox(sf::Vector2f(boxW, boxH));
+	storyBox.setPosition(boxX, boxY);
+	storyBox.setFillColor(sf::Color(12, 16, 36, 255));
+	storyBox.setOutlineThickness(2.0f);
+	storyBox.setOutlineColor(sf::Color(75, 225, 135, 220));
+	window.draw(storyBox);
+
+	const char* lines[7] = {
+		"1. THE LAZY ARCHITECT'S FLAW (ACT 2):",
+		"   When keys [10, 20, 30, ..., 100] arrived in sorted order, the plain BST",
+		"   degenerated into a single right-leaning chain of height n = 10!",
+		"2. WORST-CASE CATASTROPHE:",
+		"   Every search in a skewed BST costs O(n) steps — tripping the vault alarms!",
+		"3. ENTER ACT 3 — THE AVL WING:",
+		"   AVL Trees enforce |BF| <= 1 at every node using LL, RR, LR, and RL rotations,"
+	};
+	for (int i = 0; i < 7; i++)
+	{
+		bool isHdr = (i == 0 || i == 3 || i == 5);
+		GameFonts::drawGartuxText(window, lines[i], boxX + 22.0f,
+			boxY + 22.0f + static_cast<float>(i) * 44.0f,
+			GameFonts::scaleFont(isHdr ? 15u : 13u),
+			isHdr ? sf::Color(250, 156, 223) : sf::Color(225, 235, 255),
+			isHdr ? sf::Text::Bold : sf::Text::Regular, m_font);
+	}
+	GameFonts::drawGartuxText(window,
+		"   guaranteeing height O(log n) (height 4 instead of 10!) for every operation!",
+		boxX + 22.0f, boxY + 22.0f + 7.0f * 44.0f,
+		GameFonts::scaleFont(13u), sf::Color(115, 245, 175), sf::Text::Bold, m_font);
+
+	float bx = m_popupBtnX - 30.0f;
+	float by = m_popupBtnY;
+	float bw = m_popupBtnW + 60.0f;
+	float bh = m_popupBtnH;
+	float br = bh * 0.5f;
+	sf::VertexArray btnBodyVA, btnOutlineVA;
+	UIProcedural::buildRoundedRectangle(btnBodyVA, bx, by, bw, bh, br,
+		sf::Color(32, 125, 86, 255), sf::Color(58, 178, 122, 255), 14);
+	UIProcedural::buildRoundedRectangleOutline(btnOutlineVA, bx, by, bw, bh, br,
+		2.5f, sf::Color(245, 200, 90, 255), sf::Color(245, 200, 90, 255), 14);
+	window.draw(btnBodyVA);
+	window.draw(btnOutlineVA);
+
+	GameFonts::drawGartuxText(window, "CONTINUE TO ACT 3", bx + bw * 0.5f, by + bh * 0.5f,
+		GameFonts::scaleFont(16u), sf::Color::White, sf::Text::Bold, m_font, true, true);
+}
+
+void GameplayScreen::drawAct1TokenTrayAndSlots(sf::RenderWindow& window)
+{
+	const LevelDefinition* def = m_levelManager->getCurrentLevelDef();
+	if (def == nullptr || def->mode != LEVEL_MODE_RECONSTRUCT || !m_fontLoaded) return;
+
+	// 1. Draw target drop slots in world space (m_treeView)
+	window.setView(m_treeView);
+	if (m_layout.getNodeCount() == 0)
+	{
+		sf::CircleShape rootSlot(30.0f, 32);
+		rootSlot.setOrigin(30.0f, 30.0f);
+		rootSlot.setPosition(640.0f, 165.0f);
+		rootSlot.setFillColor(sf::Color(28, 42, 76, 160));
+		rootSlot.setOutlineThickness(2.4f);
+		rootSlot.setOutlineColor(sf::Color(245, 200, 90, 220));
+		window.draw(rootSlot);
+		GameFonts::drawGartuxText(window, "DROP ROOT", 640.0f, 165.0f,
+			GameFonts::scaleFont(10u), sf::Color(255, 225, 115), sf::Text::Bold, m_font, true, true);
+	}
+	else if (m_isDraggingToken)
+	{
+		for (int i = 0; i < m_layout.getNodeCount(); i++)
+		{
+			const NodeVisualLayout* nl = m_layout.getNodeAt(i);
+			if (nl == nullptr) continue;
+			if (nl->leftId == 0)
+			{
+				sf::CircleShape lSlot(21.0f, 24);
+				lSlot.setOrigin(21.0f, 21.0f);
+				lSlot.setPosition(nl->x - 52.0f, nl->y + 82.0f);
+				lSlot.setFillColor(sf::Color(24, 52, 68, 175));
+				lSlot.setOutlineThickness(2.0f);
+				lSlot.setOutlineColor(sf::Color(110, 235, 195, 225));
+				window.draw(lSlot);
+				GameFonts::drawGartuxText(window, "L", nl->x - 52.0f, nl->y + 82.0f,
+					GameFonts::scaleFont(10u), sf::Color(165, 250, 220), sf::Text::Bold, m_font, true, true);
+			}
+			if (nl->rightId == 0)
+			{
+				sf::CircleShape rSlot(21.0f, 24);
+				rSlot.setOrigin(21.0f, 21.0f);
+				rSlot.setPosition(nl->x + 52.0f, nl->y + 82.0f);
+				rSlot.setFillColor(sf::Color(24, 52, 68, 175));
+				rSlot.setOutlineThickness(2.0f);
+				rSlot.setOutlineColor(sf::Color(245, 200, 90, 225));
+				window.draw(rSlot);
+				GameFonts::drawGartuxText(window, "R", nl->x + 52.0f, nl->y + 82.0f,
+					GameFonts::scaleFont(10u), sf::Color(255, 230, 130), sf::Text::Bold, m_font, true, true);
+			}
+		}
+	}
+	window.setView(window.getDefaultView());
+
+	// 2. Draw Room Token Tray in screen space along the bottom of the canvas
+	int tokCount = m_levelManager->getAct1TokenCount();
+	if (tokCount <= 0) return;
+
+	float leftEdge = m_opPanelX + m_opPanelW + 16.0f;
+	float rightEdge = m_windowSize.x - m_eventLogW - 32.0f;
+	float trayCenterX = (leftEdge + rightEdge) * 0.5f;
+	float tokW = 54.0f, tokH = 42.0f, tokGap = 10.0f;
+	float rowW = static_cast<float>(tokCount) * tokW + static_cast<float>(tokCount - 1) * tokGap;
+	float startX = trayCenterX - rowW * 0.5f;
+	float tokY = m_windowSize.y - 126.0f;
+
+	GameFonts::drawGartuxText(window, "ROOM TOKENS (Drag token onto ROOT / L / R slot, or click Build in panel):",
+		trayCenterX, tokY - 18.0f, GameFonts::scaleFont(11u),
+		sf::Color(220, 232, 255), sf::Text::Bold, m_font, true, false);
+
+	for (int i = 0; i < tokCount; i++)
+	{
+		bool placed = m_levelManager->isAct1TokenPlaced(i);
+		int key = m_levelManager->getAct1TokenKey(i);
+		float tx = startX + static_cast<float>(i) * (tokW + tokGap);
+
+		sf::VertexArray tb, to;
+		sf::Color fill = placed ? sf::Color(32, 36, 56, 130) : sf::Color(125, 58, 152, 235);
+		sf::Color out = placed ? sf::Color(110, 118, 145, 110) : sf::Color(245, 200, 90, 240);
+		UIProcedural::buildRoundedRectangle(tb, tx, tokY, tokW, tokH, 12.0f, fill, fill, 8);
+		UIProcedural::buildRoundedRectangleOutline(to, tx, tokY, tokW, tokH, 12.0f, 1.8f, out, out, 8);
+		window.draw(tb);
+		window.draw(to);
+
+		GameFonts::drawGartuxText(window, to_string(key), tx + tokW * 0.5f, tokY + tokH * 0.5f,
+			GameFonts::scaleFont(14u),
+			placed ? sf::Color(135, 142, 168, 150) : sf::Color::White,
+			sf::Text::Bold, m_font, true, true);
+	}
+
+	if (m_isDraggingToken && m_draggedTokenIndex >= 0)
+	{
+		int key = m_levelManager->getAct1TokenKey(m_draggedTokenIndex);
+		float dx = m_dragTokenScreenPos.x - tokW * 0.5f;
+		float dy = m_dragTokenScreenPos.y - tokH * 0.5f;
+		sf::VertexArray tb, to;
+		UIProcedural::buildRoundedRectangle(tb, dx, dy, tokW, tokH, 12.0f,
+			sf::Color(185, 86, 212, 245), sf::Color(235, 125, 225, 245), 8);
+		UIProcedural::buildRoundedRectangleOutline(to, dx, dy, tokW, tokH, 12.0f, 2.4f,
+			sf::Color(255, 225, 95, 255), sf::Color(255, 225, 95, 255), 8);
+		window.draw(tb);
+		window.draw(to);
+		GameFonts::drawGartuxText(window, to_string(key), m_dragTokenScreenPos.x, m_dragTokenScreenPos.y,
+			GameFonts::scaleFont(15u), sf::Color::White, sf::Text::Bold, m_font, true, true);
+	}
+}
+
 void GameplayScreen::draw(sf::RenderWindow& window)
 {
 	sf::Vector2u curSize = window.getSize();
+	if (curSize.x == 0u || curSize.y == 0u)
+	{
+		return;
+	}
 	if (curSize.x != static_cast<unsigned int>(m_windowSize.x) ||
 		curSize.y != static_cast<unsigned int>(m_windowSize.y))
 	{
@@ -1751,6 +2206,8 @@ void GameplayScreen::draw(sf::RenderWindow& window)
 	}
 	window.setView(window.getDefaultView());
 
+	drawAct1TokenTrayAndSlots(window);
+
 	// Draw HUD, Left Operation Panel (via Renderer::drawOperationPanel), Right Event Log, Bottom Toolbar
 	drawHUD(window);
 	if (m_fontLoaded)
@@ -1761,8 +2218,9 @@ void GameplayScreen::draw(sf::RenderWindow& window)
 	drawEventLogPanel(window);
 	drawToolbar(window);
 
-	// Hover tooltip (WormholeTypewriter font)
-	if (m_fontLoaded && !m_isDraggingNode && !m_isPaused && !m_showInstructionPopup)
+	// Hover tooltip (respects GameSettings::showTooltips)
+	if (m_fontLoaded && GameSettings::get().showTooltips &&
+		!m_isDraggingNode && !m_isDraggingToken && !m_isPaused && !m_showInstructionPopup && !m_showAct25Cutscene)
 	{
 		if (m_levelManager->isCurrentLevelHeap() && m_hoveredHeapIndex >= 0)
 		{
@@ -1780,6 +2238,11 @@ void GameplayScreen::draw(sf::RenderWindow& window)
 	if (m_showInstructionPopup)
 	{
 		drawInstructionPopup(window);
+	}
+
+	if (m_showAct25Cutscene)
+	{
+		drawAct25Cutscene(window);
 	}
 
 	if (m_isPaused)
@@ -1802,7 +2265,14 @@ void GameplayScreen::onEnter()
 {
 	m_nextScreen = ScreenID::NONE;
 	m_isPaused = false;
+	if (m_returningFromSettings)
+	{
+		m_returningFromSettings = false;
+		return;
+	}
 	m_endDelayTimer = 0.0f;
+	m_endTransitionSent = false;
+	resetInteractionState();
 	if (m_isEndlessScreen)
 	{
 		startCampaignLevel(99);
@@ -1811,7 +2281,6 @@ void GameplayScreen::onEnter()
 	{
 		m_alarmPlayed = false;
 		m_levelManager->resetCurrentLevel();
-		m_selectedNodeId = 0;
 		refreshTreeLayout(false);
 		fitTreeToView();
 	}

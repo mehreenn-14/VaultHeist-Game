@@ -7,13 +7,82 @@
 #include <cstdlib>
 #include <string>
 
-using namespace std;
-
 static int strLenPlain(const char* s)
 {
     int n = 0;
     while (s[n] != '\0') n++;
     return n;
+}
+
+static void copySnapshotBuffer(char* dst, const char* src, int cap)
+{
+    if (!dst || !src || cap <= 0) return;
+    int i = 0;
+    while (i < cap - 1 && src[i] != '\0') {
+        dst[i] = src[i];
+        ++i;
+    }
+    dst[i] = '\0';
+}
+
+static bool parseStrictInt(const char* s, int& outVal)
+{
+    if (!s || s[0] == '\0') return false;
+    int i = 0;
+    while (s[i] == ' ' || s[i] == '\t') ++i;
+    bool neg = false;
+    if (s[i] == '-' || s[i] == '+') {
+        neg = (s[i] == '-');
+        ++i;
+    }
+    if (s[i] < '0' || s[i] > '9') return false;
+    long long acc = 0;
+    while (s[i] >= '0' && s[i] <= '9') {
+        acc = acc * 10 + (s[i] - '0');
+        if (!neg && acc > 2147483647LL) return false;
+        if (neg && acc > 2147483648LL) return false;
+        ++i;
+    }
+    while (s[i] == ' ' || s[i] == '\t') ++i;
+    if (s[i] != '\0') return false;
+    outVal = neg ? static_cast<int>(-acc) : static_cast<int>(acc);
+    return true;
+}
+
+static bool parseRangeInts(const char* s, int& outLo, int& outHi)
+{
+    if (!s || s[0] == '\0') {
+        outLo = 30;
+        outHi = 70;
+        return true;
+    }
+    // Check if there is a comma "lo,hi"
+    int commaPos = -1;
+    for (int i = 0; s[i] != '\0'; ++i) {
+        if (s[i] == ',') {
+            commaPos = i;
+            break;
+        }
+    }
+    if (commaPos < 0) {
+        int center = 50;
+        if (!parseStrictInt(s, center)) return false;
+        outLo = center - 20;
+        outHi = center + 20;
+        return true;
+    }
+    char leftBuf[32];
+    char rightBuf[32];
+    int li = 0;
+    for (int i = 0; i < commaPos && li < 31; ++i) leftBuf[li++] = s[i];
+    leftBuf[li] = '\0';
+    int ri = 0;
+    for (int i = commaPos + 1; s[i] != '\0' && ri < 31; ++i) rightBuf[ri++] = s[i];
+    rightBuf[ri] = '\0';
+
+    if (!parseStrictInt(leftBuf, outLo) || !parseStrictInt(rightBuf, outHi))
+        return false;
+    return outLo <= outHi;
 }
 
 namespace {
@@ -25,15 +94,15 @@ namespace {
         return f.good();
     }
 
-    const int DOCK_INSERT      = 1;
-    const int DOCK_DELETE      = 2;
-    const int DOCK_SEARCH      = 3;
-    const int DOCK_RANDOM      = 4;
-    const int DOCK_CLEAR       = 5;
-    const int DOCK_ROT_LEFT    = 6;
-    const int DOCK_ROT_RIGHT   = 7;
-    const int DOCK_UNDO        = 8;
-    const int DOCK_FIT         = 9;
+    const int DOCK_INSERT       = 1;
+    const int DOCK_DELETE       = 2;
+    const int DOCK_SEARCH       = 3;
+    const int DOCK_RANDOM       = 4;
+    const int DOCK_CLEAR        = 5;
+    const int DOCK_ROT_LEFT     = 6;
+    const int DOCK_ROT_RIGHT    = 7;
+    const int DOCK_UNDO         = 8;
+    const int DOCK_FIT          = 9;
     const int DOCK_HEAP_BUILD   = 10;
     const int DOCK_HEAPIFY      = 11;
     const int DOCK_HEAP_EXTRACT = 12;
@@ -43,6 +112,11 @@ namespace {
     const int DOCK_BT_METRICS   = 16;
     const int DOCK_BST_RANGE    = 17;
     const int DOCK_BST_MINMAX   = 18;
+    const int DOCK_AVL_KTH      = 19;
+    const int DOCK_AVL_RANK     = 20;
+    const int DOCK_AVL_RANGE    = 21;
+    const int DOCK_HEAP_SIFTUP  = 22;
+    const int DOCK_BST_KTH      = 23;
 
     static const char* modeDisplayName(int m) {
         switch (m) {
@@ -106,11 +180,7 @@ namespace {
         window.draw(vaOutline);
     }
 
-} // anonymous namespace
-
-// ---------------------------------------------------------------------------
-// Constructor / Destructor
-// ---------------------------------------------------------------------------
+} 
 SandboxScreen::SandboxScreen()
     : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT)),
       m_bgSprite(nullptr), m_hasBgTexture(false),
@@ -126,6 +196,7 @@ SandboxScreen::SandboxScreen()
       m_textBoxX(16.0f), m_textBoxY(816.0f), m_textBoxW(146.0f), m_textBoxH(42.0f),
       m_dockButtonCount(0),
       m_activeMode(Mode::AVL),
+      m_btTraversalMode(0),
       m_inputFocused(false),
       m_returnToMenu(false),
       m_avlTree(new AVLTree()),
@@ -166,7 +237,7 @@ SandboxScreen::SandboxScreen()
     m_solidBackground.setFillColor(sf::Color(10, 13, 28));
     m_tintRect.setFillColor(sf::Color(10, 13, 28, 185));
 
-    // Seed initial AVL sandbox tree
+    // Seed initial AVL & BST sandbox trees
     int starterKeys[7] = { 50, 30, 70, 20, 40, 60, 80 };
     for (int i = 0; i < 7; ++i) {
         m_avlTree->insert(starterKeys[i]);
@@ -189,7 +260,6 @@ SandboxScreen::SandboxScreen()
     m_maxHeap->buildMaxHeap(starterHeap, 7);
 
     loadFont("");
-    // Use the level background behind Sandbox (matches GameplayScreen)
     loadBackground("act3.jpg");
     updateLayout(m_windowSize.x, m_windowSize.y);
     refreshAvlLayout(false);
@@ -206,9 +276,6 @@ SandboxScreen::~SandboxScreen() {
     delete m_maxHeap;
 }
 
-// ---------------------------------------------------------------------------
-// Layout & Camera Helpers
-// ---------------------------------------------------------------------------
 void SandboxScreen::refreshAvlLayout(bool animate) {
     if (animate) {
         m_animator.capturePreOperationPositions(m_layout);
@@ -260,7 +327,7 @@ void SandboxScreen::fitAvlView() {
     float scaleY = treeH / (m_canvasH > 200.0f ? m_canvasH : 600.0f);
     float scale = (scaleX > scaleY) ? scaleX : scaleY;
     if (scale < 0.75f) scale = 0.75f;
-    if (scale > 6.5f) scale = 6.5f;
+    if (scale > 25.0f) scale = 25.0f;
     m_zoomFactor = scale;
     m_treeView.setSize(m_canvasW * m_zoomFactor, m_canvasH * m_zoomFactor);
     m_treeView.setCenter((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
@@ -288,7 +355,7 @@ void SandboxScreen::fitHeapView() {
     float scaleY = heapH / (m_canvasH > 200.0f ? m_canvasH : 600.0f);
     float scale = (scaleX > scaleY) ? scaleX : scaleY;
     if (scale < 0.75f) scale = 0.75f;
-    if (scale > 6.5f) scale = 6.5f;
+    if (scale > 25.0f) scale = 25.0f;
     m_zoomFactor = scale;
     m_treeView.setSize(m_canvasW * m_zoomFactor, m_canvasH * m_zoomFactor);
     m_treeView.setCenter((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
@@ -317,12 +384,17 @@ void SandboxScreen::triggerManualRotation(bool leftDir) {
             : "Rotate Right disabled: select a node with a left child.";
         return;
     }
+    char tempSnap[SB_SNAPSHOT_CAPACITY];
     int snapLen = 0;
-    m_hasUndoSnapshot = m_saveManager.captureSnapshot(*m_avlTree, m_undoSnapshot, 2048, snapLen);
+    bool snapOk = m_saveManager.captureSnapshot(*m_avlTree, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen);
     m_animator.capturePreOperationPositions(m_layout);
     if (m_avlTree->rotateAtNode(m_selectedNodeId, leftDir)) {
+        if (snapOk) {
+            copySnapshotBuffer(m_undoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+            m_hasUndoSnapshot = true;
+        }
         m_duplicateRejected = false;
-        m_statusBanner = string("Manual Rotate ") + (leftDir ? "Left" : "Right") + " executed.";
+        m_statusBanner = std::string("Manual Rotate ") + (leftDir ? "Left" : "Right") + " executed.";
         refreshAvlLayout(true);
         rebuildDockButtons();
     }
@@ -336,9 +408,10 @@ void SandboxScreen::switchMode(int newMode) {
     m_hoveredNodeId = 0;
     m_selectedHeapIndex = -1;
     m_hoveredHeapIndex = -1;
+    m_isPanning = false;
 
     if (m_activeMode == Mode::AVL) {
-        m_statusBanner = "AVL Sandbox: Click a node to rotate, insert/delete/search, or press [G] for 200-node stress test.";
+        m_statusBanner = "AVL Sandbox: Click a node to rotate, insert/delete/search, k-th/rank/range, or press [G] for 200-node stress test.";
         refreshAvlLayout(false);
         fitAvlView();
     } else if (m_activeMode == Mode::MaxHeap) {
@@ -346,21 +419,25 @@ void SandboxScreen::switchMode(int newMode) {
         refreshHeapLayout(false);
         fitHeapView();
     } else if (m_activeMode == Mode::BinaryTree) {
-        m_statusBanner = "Binary Tree Sandbox: Insert (level-order), Mirror, Traverse, Height/Diameter, Random, or Undo!";
+        m_statusBanner = "Binary Tree Sandbox: Insert (level-order), Traverse (cycles Pre/In/Post/Level), Mirror, Height/Diameter, Random, or Undo!";
         refreshBinaryLayout(false);
         fitAvlView();
     } else if (m_activeMode == Mode::BST) {
-        m_statusBanner = "BST Sandbox: Insert (no duplicates), Delete, Search, Range Query, Min/Max, Random, or Undo!";
+        m_statusBanner = "BST Sandbox: Insert (no duplicates), Delete, Search, Range [lo,hi], Min/Max, k-th, Random, or Undo!";
         refreshBstLayout(false);
         fitAvlView();
     }
+    updateInputTextDisplay();
     rebuildDockButtons();
 }
 
 void SandboxScreen::updateInputTextDisplay() {
     if (!m_inputText) return;
     if (m_inputBuffer[0] == '\0') {
-        m_inputText->setString("enter number");
+        const char* placeholder = (m_activeMode == Mode::BST || m_activeMode == Mode::AVL)
+            ? "key or lo,hi"
+            : "enter number";
+        m_inputText->setString(placeholder);
         m_inputText->setFillColor(sf::Color(160, 180, 225, 180));
     } else {
         m_inputText->setString(m_inputBuffer);
@@ -371,9 +448,6 @@ void SandboxScreen::updateInputTextDisplay() {
     m_inputText->setPosition(m_textBoxX + 10.0f, m_textBoxY + m_textBoxH * 0.5f);
 }
 
-// ---------------------------------------------------------------------------
-// destroyTexts / loadFont / loadBackground
-// ---------------------------------------------------------------------------
 void SandboxScreen::destroyTexts() {
     delete m_titleText;   m_titleText   = nullptr;
     delete m_previewText; m_previewText = nullptr;
@@ -402,7 +476,7 @@ bool SandboxScreen::loadFont(const std::string& fontPath) {
     }
 
     if (!m_fontLoaded) {
-        cerr << "[SandboxScreen] Warning: no font could be loaded." << endl;
+        std::cerr << "[SandboxScreen] Warning: no font could be loaded." << std::endl;
         return false;
     }
 
@@ -418,7 +492,7 @@ bool SandboxScreen::loadFont(const std::string& fontPath) {
     m_previewText = new sf::Text("STRUCTURE PREVIEW -- MODEL HOOKUP PENDING", body, GameFonts::scaleFont(16u));
     m_previewText->setFillColor(sf::Color(180, 198, 238, 175));
 
-    m_inputText = new sf::Text("enter number", body, GameFonts::scaleFont(12u));
+    m_inputText = new sf::Text("key or lo,hi", body, GameFonts::scaleFont(12u));
     m_inputText->setFillColor(sf::Color(160, 180, 225, 180));
 
     updateLayout(m_windowSize.x, m_windowSize.y);
@@ -451,9 +525,6 @@ bool SandboxScreen::loadBackground(const std::string& texturePath) {
     return false;
 }
 
-// ---------------------------------------------------------------------------
-// updateLayout & rebuildDockButtons
-// ---------------------------------------------------------------------------
 void SandboxScreen::rebuildDockButtons() {
     m_dockButtonCount = 0;
 
@@ -470,7 +541,8 @@ void SandboxScreen::rebuildDockButtons() {
     if (m_activeMode == Mode::MaxHeap) {
         addBtn(DOCK_INSERT,       "Insert",      true);
         addBtn(DOCK_HEAP_BUILD,   "Build Heap",  m_maxHeap->getHeapSize() > 0 && !m_maxHeap->isMaxHeap());
-        addBtn(DOCK_HEAPIFY,      "Heapify",     m_maxHeap->getHeapSize() > 0);
+        addBtn(DOCK_HEAPIFY,      "Sift Down",   m_maxHeap->getHeapSize() > 0);
+        addBtn(DOCK_HEAP_SIFTUP,  "Sift Up",     m_maxHeap->getHeapSize() > 0);
         addBtn(DOCK_HEAP_EXTRACT, "Extract Max", m_maxHeap->getHeapSize() > 0);
         addBtn(DOCK_HEAP_SORT,    "Heap Sort",   m_maxHeap->getTotalSize() > 0);
         addBtn(DOCK_RANDOM,       "Random",      true);
@@ -481,15 +553,19 @@ void SandboxScreen::rebuildDockButtons() {
         addBtn(DOCK_INSERT,    "Insert",    true);
         addBtn(DOCK_DELETE,    "Delete",    true);
         addBtn(DOCK_SEARCH,    "Search",    true);
-        addBtn(DOCK_RANDOM,    "Random",    true);
-        addBtn(DOCK_CLEAR,     "Clear",     true);
         addBtn(DOCK_ROT_LEFT,  "Rot Left",  isRotateEnabled(true));
         addBtn(DOCK_ROT_RIGHT, "Rot Right", isRotateEnabled(false));
+        addBtn(DOCK_AVL_KTH,   "k-th",      m_avlTree->getRoot() != nullptr);
+        addBtn(DOCK_AVL_RANK,  "Rank",      m_avlTree->getRoot() != nullptr);
+        addBtn(DOCK_AVL_RANGE, "Range",     m_avlTree->getRoot() != nullptr);
+        addBtn(DOCK_RANDOM,    "Random",    true);
+        addBtn(DOCK_CLEAR,     "Clear",     true);
         addBtn(DOCK_UNDO,      "Undo",      m_hasUndoSnapshot);
         addBtn(DOCK_FIT,       "Fit",       true);
     } else if (m_activeMode == Mode::BinaryTree) {
+        const char* travLabels[4] = { "Trav: Pre", "Trav: In", "Trav: Post", "Trav: Lvl" };
         addBtn(DOCK_INSERT,      "Insert",   true);
-        addBtn(DOCK_BT_TRAVERSE, "Traverse", m_binaryTree->getRoot() != nullptr);
+        addBtn(DOCK_BT_TRAVERSE, travLabels[m_btTraversalMode & 3], m_binaryTree->getRoot() != nullptr);
         addBtn(DOCK_BT_MIRROR,   "Mirror",   m_binaryTree->getRoot() != nullptr);
         addBtn(DOCK_BT_METRICS,  "H / Diam", m_binaryTree->getRoot() != nullptr);
         addBtn(DOCK_RANDOM,      "Random",   true);
@@ -502,6 +578,7 @@ void SandboxScreen::rebuildDockButtons() {
         addBtn(DOCK_SEARCH,     "Search",   true);
         addBtn(DOCK_BST_RANGE,  "Range",    m_bstTree->getRoot() != nullptr);
         addBtn(DOCK_BST_MINMAX, "Min/Max",  m_bstTree->getRoot() != nullptr);
+        addBtn(DOCK_BST_KTH,    "k-th",     m_bstTree->getRoot() != nullptr);
         addBtn(DOCK_RANDOM,     "Random",   true);
         addBtn(DOCK_CLEAR,      "Clear",    true);
         addBtn(DOCK_UNDO,       "Undo",     m_hasBstUndoSnapshot);
@@ -509,14 +586,14 @@ void SandboxScreen::rebuildDockButtons() {
     }
 
     // Lay out bottom dock buttons cleanly to the right of the input box
-    float startX = m_textBoxX + m_textBoxW + 14.0f;
-    float availW = m_windowSize.x - startX - 18.0f;
-    float gap = 10.0f;
+    float startX = m_textBoxX + m_textBoxW + 12.0f;
+    float availW = m_windowSize.x - startX - 16.0f;
+    float gap = 8.0f;
     float btnW = (m_dockButtonCount > 0)
         ? ((availW - gap * static_cast<float>(m_dockButtonCount - 1)) / static_cast<float>(m_dockButtonCount))
         : 120.0f;
-    if (btnW > 148.0f) btnW = 148.0f;
-    if (btnW < 82.0f)  btnW = 82.0f;
+    if (btnW > 142.0f) btnW = 142.0f;
+    if (btnW < 68.0f)  btnW = 68.0f;
     float btnH = 42.0f;
     float btnY = m_textBoxY;
 
@@ -604,7 +681,7 @@ void SandboxScreen::updateLayout(float winW, float winH) {
     // Bottom dock input box
     m_textBoxX = 18.0f;
     m_textBoxY = winH - m_bottomBarH + 14.0f;
-    m_textBoxW = 152.0f;
+    m_textBoxW = 148.0f;
     m_textBoxH = 42.0f;
 
     m_textBox.setSize(sf::Vector2f(m_textBoxW, m_textBoxH));
@@ -636,76 +713,137 @@ void SandboxScreen::updateLayout(float winW, float winH) {
     updateInputTextDisplay();
 }
 
-// ---------------------------------------------------------------------------
-// Dock Button Actions
-// ---------------------------------------------------------------------------
 void SandboxScreen::executeDockButton(int btnId) {
+    char tempSnap[SB_SNAPSHOT_CAPACITY];
+    int snapLen = 0;
+
     if (m_activeMode == Mode::AVL) {
         if (btnId == DOCK_INSERT) {
-            if (m_inputBuffer[0] == '\0') {
-                m_statusBanner = "Type a number in the bottom-left box first, then click Insert.";
+            int val = 0;
+            if (!parseStrictInt(m_inputBuffer, val)) {
+                m_statusBanner = "Type a valid integer in the bottom-left box first, then click Insert.";
                 return;
             }
-            int val = atoi(m_inputBuffer);
-            int snapLen = 0;
-            m_hasUndoSnapshot = m_saveManager.captureSnapshot(*m_avlTree, m_undoSnapshot, 2048, snapLen);
+            bool snapOk = m_saveManager.captureSnapshot(*m_avlTree, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen);
             m_animator.capturePreOperationPositions(m_layout);
             bool ok = m_avlTree->insert(val);
+            if (ok && snapOk) {
+                copySnapshotBuffer(m_undoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasUndoSnapshot = true;
+            }
             m_duplicateRejected = !ok;
             m_statusBanner = ok
-                ? ("Inserted " + to_string(val) + " | Rotation: " + m_avlTree->rotationName(m_avlTree->getLastRotation()))
-                : ("DUPLICATE REJECTED: Key " + to_string(val) + " already exists in the AVL tree!");
+                ? ("Inserted " + std::to_string(val) + " | Rotation: " + m_avlTree->rotationName(m_avlTree->getLastRotation()))
+                : ("DUPLICATE REJECTED: Key " + std::to_string(val) + " already exists in the AVL tree!");
             refreshAvlLayout(true);
             m_inputBuffer[0] = '\0';
             updateInputTextDisplay();
         }
         else if (btnId == DOCK_DELETE) {
-            int val = (m_inputBuffer[0] != '\0') ? atoi(m_inputBuffer) : 0;
-            if (m_inputBuffer[0] == '\0' && m_selectedNodeId > 0) {
+            int val = 0;
+            if (m_inputBuffer[0] != '\0') {
+                if (!parseStrictInt(m_inputBuffer, val)) {
+                    m_statusBanner = "Invalid integer format — enter a valid integer key to delete.";
+                    return;
+                }
+            } else if (m_selectedNodeId > 0) {
                 const NodeVisualLayout* nl = m_layout.findNodeById(m_selectedNodeId);
-                if (nl != nullptr) val = nl->key;
-            } else if (m_inputBuffer[0] == '\0') {
+                if (nl == nullptr) {
+                    m_selectedNodeId = 0;
+                    m_statusBanner = "Selected node no longer exists; enter a key or select a node.";
+                    rebuildDockButtons();
+                    return;
+                }
+                val = nl->key;
+            } else {
                 m_statusBanner = "Type a key or click a node first, then click Delete.";
                 return;
             }
-            int snapLen = 0;
-            m_hasUndoSnapshot = m_saveManager.captureSnapshot(*m_avlTree, m_undoSnapshot, 2048, snapLen);
+            bool snapOk = m_saveManager.captureSnapshot(*m_avlTree, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen);
             m_animator.capturePreOperationPositions(m_layout);
             bool removed = m_avlTree->remove(val);
+            if (removed && snapOk) {
+                copySnapshotBuffer(m_undoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasUndoSnapshot = true;
+            }
+            m_selectedNodeId = 0;
             m_duplicateRejected = false;
             m_statusBanner = removed
-                ? ("Removed key " + to_string(val) + " | Rotation: " + m_avlTree->rotationName(m_avlTree->getLastRotation()))
-                : ("Key " + to_string(val) + " not found in AVL tree.");
+                ? ("Removed key " + std::to_string(val) + " | Rotation: " + m_avlTree->rotationName(m_avlTree->getLastRotation()))
+                : ("Key " + std::to_string(val) + " not found in AVL tree.");
             m_inputBuffer[0] = '\0';
             updateInputTextDisplay();
             refreshAvlLayout(true);
         }
         else if (btnId == DOCK_SEARCH) {
-            if (m_inputBuffer[0] == '\0') {
-                m_statusBanner = "Type a key to search first.";
+            int val = 0;
+            if (!parseStrictInt(m_inputBuffer, val)) {
+                m_statusBanner = "Type a valid integer key to search first.";
                 return;
             }
-            int val = atoi(m_inputBuffer);
             m_avlTree->resetStepCount();
             AVLNode* found = m_avlTree->search(val);
             m_statusBanner = (found != nullptr)
-                ? ("Search(" + to_string(val) + "): FOUND at ID #" + to_string(found->id) + " in " + to_string(m_avlTree->getStepCount()) + " steps.")
-                : ("Search(" + to_string(val) + "): NOT FOUND (" + to_string(m_avlTree->getStepCount()) + " steps).");
+                ? ("Search(" + std::to_string(val) + "): FOUND at ID #" + std::to_string(found->id) + " in " + std::to_string(m_avlTree->getStepCount()) + " steps.")
+                : ("Search(" + std::to_string(val) + "): NOT FOUND (" + std::to_string(m_avlTree->getStepCount()) + " steps).");
+            m_animator.startOperationAnimation(m_layout, m_avlTree->getEventLog());
+        }
+        else if (btnId == DOCK_AVL_KTH) {
+            int k = 1;
+            if (m_inputBuffer[0] != '\0' && !parseStrictInt(m_inputBuffer, k)) {
+                m_statusBanner = "Enter a valid 1-based index k for k-th order statistic.";
+                return;
+            }
+            AVLNode* res = m_avlTree->kth(k);
+            m_statusBanner = (res != nullptr)
+                ? ("kth(" + std::to_string(k) + ") = key " + std::to_string(res->key) + " (ID #" + std::to_string(res->id) + ")")
+                : ("kth(" + std::to_string(k) + ") is out of range [1.." + std::to_string(m_avlTree->getSize(m_avlTree->getRoot())) + "]!");
+            m_animator.startOperationAnimation(m_layout, m_avlTree->getEventLog());
+        }
+        else if (btnId == DOCK_AVL_RANK) {
+            int q = 50;
+            if (m_inputBuffer[0] != '\0') {
+                if (!parseStrictInt(m_inputBuffer, q)) {
+                    m_statusBanner = "Enter a valid integer key x for rank(x).";
+                    return;
+                }
+            } else if (m_selectedNodeId > 0) {
+                const NodeVisualLayout* nl = m_layout.findNodeById(m_selectedNodeId);
+                if (nl) q = nl->key;
+            }
+            int r = m_avlTree->rank(q);
+            m_statusBanner = "rank(" + std::to_string(q) + ") = " + std::to_string(r) + " keys <= " + std::to_string(q);
+            m_animator.startOperationAnimation(m_layout, m_avlTree->getEventLog());
+        }
+        else if (btnId == DOCK_AVL_RANGE) {
+            int lo = 30, hi = 70;
+            if (!parseRangeInts(m_inputBuffer, lo, hi)) {
+                m_statusBanner = "Invalid range! Enter 'lo,hi' (with lo <= hi) or a center integer.";
+                return;
+            }
+            int cnt = m_avlTree->countInRange(lo, hi);
+            m_statusBanner = "AVL countInRange([" + std::to_string(lo) + ", " + std::to_string(hi) + "]) = " + std::to_string(cnt) + " keys (O(log n) rank difference).";
             m_animator.startOperationAnimation(m_layout, m_avlTree->getEventLog());
         }
         else if (btnId == DOCK_RANDOM) {
-            int snapLen = 0;
-            m_hasUndoSnapshot = m_saveManager.captureSnapshot(*m_avlTree, m_undoSnapshot, 2048, snapLen);
+            if (m_saveManager.captureSnapshot(*m_avlTree, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_undoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasUndoSnapshot = true;
+            }
             m_avlTree->clear();
-            for (int k = 0; k < 15; ++k) m_avlTree->insert(10 + (rand() % 90));
+            m_selectedNodeId = 0;
+            for (int k = 0; k < 15; ++k) m_avlTree->insert(10 + (std::rand() % 90));
             m_duplicateRejected = false;
-            m_statusBanner = "Generated random AVL tree (" + to_string(m_avlTree->getSize(m_avlTree->getRoot())) + " nodes). Press [G] for 200-node test.";
+            m_statusBanner = "Generated random AVL tree (" + std::to_string(m_avlTree->getSize(m_avlTree->getRoot())) + " nodes). Press [G] for 200-node test.";
             refreshAvlLayout(false);
             fitAvlView();
         }
         else if (btnId == DOCK_CLEAR) {
-            int snapLen = 0;
-            m_hasUndoSnapshot = m_saveManager.captureSnapshot(*m_avlTree, m_undoSnapshot, 2048, snapLen);
+            if (m_avlTree->getRoot() != nullptr &&
+                m_saveManager.captureSnapshot(*m_avlTree, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_undoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasUndoSnapshot = true;
+            }
             m_avlTree->clear();
             m_selectedNodeId = 0;
             m_duplicateRejected = false;
@@ -715,7 +853,8 @@ void SandboxScreen::executeDockButton(int btnId) {
         else if (btnId == DOCK_ROT_LEFT)  { triggerManualRotation(true); }
         else if (btnId == DOCK_ROT_RIGHT) { triggerManualRotation(false); }
         else if (btnId == DOCK_UNDO && m_hasUndoSnapshot) {
-            if (m_saveManager.restoreSnapshot(*m_avlTree, m_undoSnapshot)) {
+            if (m_saveManager.restoreSnapshotUnchecked(*m_avlTree, m_undoSnapshot)) {
+                m_selectedNodeId = 0;
                 m_duplicateRejected = false;
                 m_statusBanner = "Undid last AVL operation via snapshot.";
                 refreshAvlLayout(false);
@@ -725,39 +864,65 @@ void SandboxScreen::executeDockButton(int btnId) {
     }
     else if (m_activeMode == Mode::MaxHeap) {
         if (btnId == DOCK_INSERT) {
-            if (m_inputBuffer[0] == '\0') {
-                m_statusBanner = "Type an integer in the bottom-left box, then click Insert.";
+            int val = 0;
+            if (!parseStrictInt(m_inputBuffer, val)) {
+                m_statusBanner = "Type a valid integer in the bottom-left box, then click Insert.";
                 return;
             }
-            int val = atoi(m_inputBuffer);
-            int snapLen = 0;
-            m_hasHeapUndoSnapshot = m_saveManager.captureHeapSnapshot(*m_maxHeap, m_heapUndoSnapshot, 4096, snapLen);
+            bool snapOk = m_saveManager.captureHeapSnapshot(*m_maxHeap, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen);
             m_heapAnimator.capturePreOperationState(*m_maxHeap);
-            m_maxHeap->insert(val);
-            m_statusBanner = "Inserted " + to_string(val) + " into Max Heap (active size = " + to_string(m_maxHeap->getHeapSize()) + ").";
+            if (!m_maxHeap->insert(val)) {
+                m_statusBanner = "Max Heap is full (capacity reached) — cannot insert.";
+                return;
+            }
+            if (snapOk) {
+                copySnapshotBuffer(m_heapUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasHeapUndoSnapshot = true;
+            }
+            m_selectedHeapIndex = -1;
+            m_statusBanner = "Inserted " + std::to_string(val) + " into Max Heap (active size = " + std::to_string(m_maxHeap->getHeapSize()) + ").";
             m_inputBuffer[0] = '\0';
             updateInputTextDisplay();
             refreshHeapLayout(true);
         }
         else if (btnId == DOCK_HEAP_BUILD) {
-            int snapLen = 0;
-            m_hasHeapUndoSnapshot = m_saveManager.captureHeapSnapshot(*m_maxHeap, m_heapUndoSnapshot, 4096, snapLen);
+            if (m_saveManager.captureHeapSnapshot(*m_maxHeap, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_heapUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasHeapUndoSnapshot = true;
+            }
             m_heapAnimator.capturePreOperationState(*m_maxHeap);
             int prevSwaps = m_maxHeap->getSwapCount();
             m_maxHeap->buildMaxHeap();
-            m_statusBanner = "Bottom-up Build Max Heap finished (" + to_string(m_maxHeap->getSwapCount() - prevSwaps) + " swaps).";
+            m_statusBanner = "Bottom-up Build Max Heap finished (" + std::to_string(m_maxHeap->getSwapCount() - prevSwaps) + " swaps).";
             m_selectedHeapIndex = -1;
             refreshHeapLayout(true);
         }
         else if (btnId == DOCK_HEAPIFY) {
+            if (m_maxHeap->getHeapSize() <= 0) return;
             int idx = (m_selectedHeapIndex >= 0 && m_selectedHeapIndex < m_maxHeap->getHeapSize())
                 ? m_selectedHeapIndex : m_maxHeap->findFirstViolation();
             if (idx < 0) idx = 0;
-            int snapLen = 0;
-            m_hasHeapUndoSnapshot = m_saveManager.captureHeapSnapshot(*m_maxHeap, m_heapUndoSnapshot, 4096, snapLen);
+            if (m_saveManager.captureHeapSnapshot(*m_maxHeap, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_heapUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasHeapUndoSnapshot = true;
+            }
             m_heapAnimator.capturePreOperationState(*m_maxHeap);
             m_maxHeap->heapify(idx);
-            m_statusBanner = "Heapify executed at index [" + to_string(idx) + "] (valid=" + string(m_maxHeap->isMaxHeap() ? "YES" : "NO") + ").";
+            m_statusBanner = "Sift Down (heapify) at index [" + std::to_string(idx) + "] (valid=" + std::string(m_maxHeap->isMaxHeap() ? "YES" : "NO") + ").";
+            m_selectedHeapIndex = -1;
+            refreshHeapLayout(true);
+        }
+        else if (btnId == DOCK_HEAP_SIFTUP) {
+            if (m_maxHeap->getHeapSize() <= 0) return;
+            int idx = (m_selectedHeapIndex >= 0 && m_selectedHeapIndex < m_maxHeap->getHeapSize())
+                ? m_selectedHeapIndex : (m_maxHeap->getHeapSize() - 1);
+            if (m_saveManager.captureHeapSnapshot(*m_maxHeap, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_heapUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasHeapUndoSnapshot = true;
+            }
+            m_heapAnimator.capturePreOperationState(*m_maxHeap);
+            m_maxHeap->siftUpWithEvents(idx);
+            m_statusBanner = "Sift Up executed from index [" + std::to_string(idx) + "] (valid=" + std::string(m_maxHeap->isMaxHeap() ? "YES" : "NO") + ").";
             m_selectedHeapIndex = -1;
             refreshHeapLayout(true);
         }
@@ -766,33 +931,43 @@ void SandboxScreen::executeDockButton(int btnId) {
                 m_statusBanner = "Active heap is empty — nothing to extract.";
                 return;
             }
-            int snapLen = 0;
-            m_hasHeapUndoSnapshot = m_saveManager.captureHeapSnapshot(*m_maxHeap, m_heapUndoSnapshot, 4096, snapLen);
+            bool snapOk = m_saveManager.captureHeapSnapshot(*m_maxHeap, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen);
             m_heapAnimator.capturePreOperationState(*m_maxHeap);
             int maxVal = 0;
-            m_maxHeap->extractMax(maxVal);
-            m_statusBanner = "Extracted MAX = " + to_string(maxVal) + " -> Sorted Region (active=" +
-                to_string(m_maxHeap->getHeapSize()) + ", sorted=" + to_string(m_maxHeap->getSortedCount()) + ").";
+            if (!m_maxHeap->extractMax(maxVal)) {
+                m_statusBanner = "Active heap is empty — nothing to extract.";
+                return;
+            }
+            if (snapOk) {
+                copySnapshotBuffer(m_heapUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasHeapUndoSnapshot = true;
+            }
+            m_statusBanner = "Extracted MAX = " + std::to_string(maxVal) + " -> Sorted Region (active=" +
+                std::to_string(m_maxHeap->getHeapSize()) + ", sorted=" + std::to_string(m_maxHeap->getSortedCount()) + ").";
             m_selectedHeapIndex = -1;
             refreshHeapLayout(true);
         }
         else if (btnId == DOCK_HEAP_SORT) {
             if (m_maxHeap->getTotalSize() <= 0) return;
-            int snapLen = 0;
-            m_hasHeapUndoSnapshot = m_saveManager.captureHeapSnapshot(*m_maxHeap, m_heapUndoSnapshot, 4096, snapLen);
+            if (m_saveManager.captureHeapSnapshot(*m_maxHeap, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_heapUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasHeapUndoSnapshot = true;
+            }
             m_heapAnimator.capturePreOperationState(*m_maxHeap);
             m_maxHeap->resetMetrics();
             m_maxHeap->heapSort();
-            m_statusBanner = "Heap Sort animated (" + to_string(m_maxHeap->getSwapCount()) + " swaps, " +
-                to_string(m_maxHeap->getComparisonCount()) + " comparisons)!";
+            m_statusBanner = "Heap Sort animated (" + std::to_string(m_maxHeap->getSwapCount()) + " swaps, " +
+                std::to_string(m_maxHeap->getComparisonCount()) + " comparisons)!";
             m_selectedHeapIndex = -1;
             refreshHeapLayout(true);
         }
         else if (btnId == DOCK_RANDOM) {
-            int snapLen = 0;
-            m_hasHeapUndoSnapshot = m_saveManager.captureHeapSnapshot(*m_maxHeap, m_heapUndoSnapshot, 4096, snapLen);
+            if (m_saveManager.captureHeapSnapshot(*m_maxHeap, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_heapUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasHeapUndoSnapshot = true;
+            }
             int arr[9];
-            for (int i = 0; i < 9; ++i) arr[i] = 10 + (rand() % 90);
+            for (int i = 0; i < 9; ++i) arr[i] = 10 + (std::rand() % 90);
             m_maxHeap->loadUnsortedArray(arr, 9);
             m_selectedHeapIndex = -1;
             m_statusBanner = "Generated random 9-element array! Click Build Heap, Heap Sort, or click 2 nodes/cells to swap.";
@@ -800,8 +975,11 @@ void SandboxScreen::executeDockButton(int btnId) {
             fitHeapView();
         }
         else if (btnId == DOCK_CLEAR) {
-            int snapLen = 0;
-            m_hasHeapUndoSnapshot = m_saveManager.captureHeapSnapshot(*m_maxHeap, m_heapUndoSnapshot, 4096, snapLen);
+            if (m_maxHeap->getTotalSize() > 0 &&
+                m_saveManager.captureHeapSnapshot(*m_maxHeap, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_heapUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasHeapUndoSnapshot = true;
+            }
             m_maxHeap->clear();
             m_selectedHeapIndex = -1;
             m_statusBanner = "Cleared Max Heap.";
@@ -818,19 +996,20 @@ void SandboxScreen::executeDockButton(int btnId) {
     }
     else if (m_activeMode == Mode::BinaryTree) {
         if (btnId == DOCK_INSERT) {
-            if (m_inputBuffer[0] == '\0') {
-                m_statusBanner = "Type a number in the bottom-left box first, then click Insert.";
+            int val = 0;
+            if (!parseStrictInt(m_inputBuffer, val)) {
+                m_statusBanner = "Type a valid integer in the bottom-left box first, then click Insert.";
                 return;
             }
-            int val = atoi(m_inputBuffer);
-            int snapLen = 0;
-            m_hasBtUndoSnapshot = m_binaryTree->serializeToBuffer(m_btUndoSnapshot, 2048, snapLen);
+            if (m_binaryTree->serializeToBuffer(tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_btUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasBtUndoSnapshot = true;
+            }
             m_animator.capturePreOperationPositions(m_layout);
             TreeNode* newNode = new TreeNode(m_binaryTree->getNextId(), val);
             if (m_binaryTree->getRoot() == nullptr) {
                 m_binaryTree->setRoot(newNode);
             } else {
-                // Level-order insert into first open slot using custom Queue
                 Queue q;
                 q.enqueue(m_binaryTree->getRoot());
                 while (!q.isEmpty()) {
@@ -844,58 +1023,79 @@ void SandboxScreen::executeDockButton(int btnId) {
             m_binaryTree->getEventLog().clear();
             m_binaryTree->logEvent(EVENT_INSERT, newNode->id, 0, newNode->parent ? newNode->parent->id : 0, EVENT_SIDE_ROOT, val);
             m_binaryTree->logEvent(EVENT_DONE, newNode->id, 0, 0, EVENT_SIDE_ROOT, val, 1, 0, m_binaryTree->countNodes());
-            m_statusBanner = "Inserted " + to_string(val) + " into Binary Tree (nodes=" + to_string(m_binaryTree->countNodes()) + ").";
+            m_statusBanner = "Inserted " + std::to_string(val) + " into Binary Tree (nodes=" + std::to_string(m_binaryTree->countNodes()) + ").";
             m_inputBuffer[0] = '\0';
             updateInputTextDisplay();
             refreshBinaryLayout(true);
         }
         else if (btnId == DOCK_BT_TRAVERSE) {
-            Nodearray pre, in;
-            m_binaryTree->getPreorder(pre, true);
-            m_binaryTree->getInorder(in, true);
-            string preStr = "";
-            for (int i = 0; i < pre.getsize(); ++i) {
-                TreeNode* n = m_binaryTree->findNodeById(pre.getid(i));
-                if (i > 0) preStr += ",";
-                if (n) preStr += to_string(n->key);
+            Nodearray seq;
+            const char* modeName = "Preorder";
+            if (m_btTraversalMode == 0) {
+                m_binaryTree->getPreorder(seq, true);
+                modeName = "Preorder";
+            } else if (m_btTraversalMode == 1) {
+                m_binaryTree->getInorder(seq, true);
+                modeName = "Inorder";
+            } else if (m_btTraversalMode == 2) {
+                m_binaryTree->getPostorder(seq, true);
+                modeName = "Postorder";
+            } else {
+                m_binaryTree->getLevelorder(seq, true);
+                modeName = "Level-Order";
             }
-            m_statusBanner = "Preorder: [" + preStr + "] (animated in order).";
+            m_btTraversalMode = (m_btTraversalMode + 1) % 4;
+            std::string seqStr = "";
+            for (int i = 0; i < seq.getsize(); ++i) {
+                TreeNode* n = m_binaryTree->findNodeById(seq.getid(i));
+                if (i > 0) seqStr += ",";
+                if (n) seqStr += std::to_string(n->key);
+            }
+            m_statusBanner = std::string(modeName) + ": [" + seqStr + "] (animated in order — click again for next order).";
             m_animator.startOperationAnimation(m_layout, m_binaryTree->getEventLog());
         }
         else if (btnId == DOCK_BT_MIRROR) {
-            int snapLen = 0;
-            m_hasBtUndoSnapshot = m_binaryTree->serializeToBuffer(m_btUndoSnapshot, 2048, snapLen);
+            if (m_binaryTree->serializeToBuffer(tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_btUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasBtUndoSnapshot = true;
+            }
             m_animator.capturePreOperationPositions(m_layout);
             m_binaryTree->mirrorTree();
-            m_statusBanner = "Mirrored Binary Tree! Symmetric: " + string(m_binaryTree->isSymmetric() ? "YES" : "NO");
+            m_statusBanner = "Mirrored Binary Tree! Symmetric: " + std::string(m_binaryTree->isSymmetric() ? "YES" : "NO");
             refreshBinaryLayout(true);
         }
         else if (btnId == DOCK_BT_METRICS) {
-            m_statusBanner = "Binary Tree -> Nodes: " + to_string(m_binaryTree->countNodes()) +
-                " | Height: " + to_string(m_binaryTree->getHeight()) +
-                " | Diameter: " + to_string(m_binaryTree->getDiameter()) +
-                " | Symmetric: " + string(m_binaryTree->isSymmetric() ? "YES" : "NO");
+            m_statusBanner = "Binary Tree -> Nodes: " + std::to_string(m_binaryTree->countNodes()) +
+                " | Height: " + std::to_string(m_binaryTree->getHeight()) +
+                " | Diameter: " + std::to_string(m_binaryTree->getDiameter()) +
+                " | Symmetric: " + std::string(m_binaryTree->isSymmetric() ? "YES" : "NO");
         }
         else if (btnId == DOCK_RANDOM) {
-            int snapLen = 0;
-            m_hasBtUndoSnapshot = m_binaryTree->serializeToBuffer(m_btUndoSnapshot, 2048, snapLen);
+            if (m_binaryTree->serializeToBuffer(tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_btUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasBtUndoSnapshot = true;
+            }
             m_binaryTree->clear();
+            m_selectedNodeId = 0;
             int n = 9;
             TreeNode* nodes[9];
-            for (int i = 0; i < n; ++i) nodes[i] = new TreeNode(m_binaryTree->getNextId(), 10 + (rand() % 90));
+            for (int i = 0; i < n; ++i) nodes[i] = new TreeNode(m_binaryTree->getNextId(), 10 + (std::rand() % 90));
             for (int i = 0; i < n; ++i) {
                 int l = 2 * i + 1, r = 2 * i + 2;
                 if (l < n) { nodes[i]->left = nodes[l]; nodes[l]->parent = nodes[i]; }
                 if (r < n) { nodes[i]->right = nodes[r]; nodes[r]->parent = nodes[i]; }
             }
             m_binaryTree->setRoot(nodes[0]);
-            m_statusBanner = "Generated random 9-node Binary Tree (height=" + to_string(m_binaryTree->getHeight()) + ").";
+            m_statusBanner = "Generated random 9-node Binary Tree (height=" + std::to_string(m_binaryTree->getHeight()) + ").";
             refreshBinaryLayout(false);
             fitAvlView();
         }
         else if (btnId == DOCK_CLEAR) {
-            int snapLen = 0;
-            m_hasBtUndoSnapshot = m_binaryTree->serializeToBuffer(m_btUndoSnapshot, 2048, snapLen);
+            if (m_binaryTree->getRoot() != nullptr &&
+                m_binaryTree->serializeToBuffer(tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_btUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasBtUndoSnapshot = true;
+            }
             m_binaryTree->clear();
             m_selectedNodeId = 0;
             m_statusBanner = "Cleared Binary Tree.";
@@ -903,6 +1103,7 @@ void SandboxScreen::executeDockButton(int btnId) {
         }
         else if (btnId == DOCK_UNDO && m_hasBtUndoSnapshot) {
             if (m_binaryTree->restoreFromBuffer(m_btUndoSnapshot)) {
+                m_selectedNodeId = 0;
                 m_statusBanner = "Undid last Binary Tree operation via snapshot.";
                 refreshBinaryLayout(false);
             }
@@ -911,92 +1112,130 @@ void SandboxScreen::executeDockButton(int btnId) {
     }
     else if (m_activeMode == Mode::BST) {
         if (btnId == DOCK_INSERT) {
-            if (m_inputBuffer[0] == '\0') {
-                m_statusBanner = "Type a number in the bottom-left box first, then click Insert.";
+            int val = 0;
+            if (!parseStrictInt(m_inputBuffer, val)) {
+                m_statusBanner = "Type a valid integer in the bottom-left box first, then click Insert.";
                 return;
             }
-            int val = atoi(m_inputBuffer);
-            int snapLen = 0;
-            m_hasBstUndoSnapshot = m_bstTree->serializeToBuffer(m_bstUndoSnapshot, 2048, snapLen);
+            bool snapOk = m_bstTree->serializeToBuffer(tempSnap, SB_SNAPSHOT_CAPACITY, snapLen);
             m_animator.capturePreOperationPositions(m_layout);
             bool ok = m_bstTree->insert(val);
+            if (ok && snapOk) {
+                copySnapshotBuffer(m_bstUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasBstUndoSnapshot = true;
+            }
             m_duplicateRejected = !ok;
             m_statusBanner = ok
-                ? ("Inserted " + to_string(val) + " into BST (height=" + to_string(m_bstTree->getHeight()) + ").")
-                : ("DUPLICATE REJECTED: Key " + to_string(val) + " already exists in the BST!");
+                ? ("Inserted " + std::to_string(val) + " into BST (height=" + std::to_string(m_bstTree->getHeight()) + ").")
+                : ("DUPLICATE REJECTED: Key " + std::to_string(val) + " already exists in the BST!");
             m_inputBuffer[0] = '\0';
             updateInputTextDisplay();
             refreshBstLayout(true);
         }
         else if (btnId == DOCK_DELETE) {
-            int val = (m_inputBuffer[0] != '\0') ? atoi(m_inputBuffer) : 0;
-            if (m_inputBuffer[0] == '\0' && m_selectedNodeId > 0) {
+            int val = 0;
+            if (m_inputBuffer[0] != '\0') {
+                if (!parseStrictInt(m_inputBuffer, val)) {
+                    m_statusBanner = "Invalid integer format — enter a valid integer key to delete.";
+                    return;
+                }
+            } else if (m_selectedNodeId > 0) {
                 const NodeVisualLayout* nl = m_layout.findNodeById(m_selectedNodeId);
-                if (nl != nullptr) val = nl->key;
-            } else if (m_inputBuffer[0] == '\0') {
+                if (nl == nullptr) {
+                    m_selectedNodeId = 0;
+                    m_statusBanner = "Selected node no longer exists; enter a key or select a node.";
+                    rebuildDockButtons();
+                    return;
+                }
+                val = nl->key;
+            } else {
                 m_statusBanner = "Type a key or click a node first, then click Delete.";
                 return;
             }
-            int snapLen = 0;
-            m_hasBstUndoSnapshot = m_bstTree->serializeToBuffer(m_bstUndoSnapshot, 2048, snapLen);
+            bool snapOk = m_bstTree->serializeToBuffer(tempSnap, SB_SNAPSHOT_CAPACITY, snapLen);
             m_animator.capturePreOperationPositions(m_layout);
             bool removed = m_bstTree->remove(val);
+            if (removed && snapOk) {
+                copySnapshotBuffer(m_bstUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasBstUndoSnapshot = true;
+            }
+            m_selectedNodeId = 0;
             m_duplicateRejected = false;
             m_statusBanner = removed
-                ? ("Removed key " + to_string(val) + " from BST.")
-                : ("Key " + to_string(val) + " not found in BST.");
+                ? ("Removed key " + std::to_string(val) + " from BST.")
+                : ("Key " + std::to_string(val) + " not found in BST.");
             m_inputBuffer[0] = '\0';
             updateInputTextDisplay();
             refreshBstLayout(true);
         }
         else if (btnId == DOCK_SEARCH) {
-            if (m_inputBuffer[0] == '\0') {
-                m_statusBanner = "Type a key to search first.";
+            int val = 0;
+            if (!parseStrictInt(m_inputBuffer, val)) {
+                m_statusBanner = "Type a valid integer key to search first.";
                 return;
             }
-            int val = atoi(m_inputBuffer);
             m_bstTree->resetStepCount();
             TreeNode* found = m_bstTree->search(val);
             m_statusBanner = (found != nullptr)
-                ? ("BST Search(" + to_string(val) + "): FOUND at ID #" + to_string(found->id) + " in " + to_string(m_bstTree->getStepCount()) + " steps.")
-                : ("BST Search(" + to_string(val) + "): NOT FOUND (" + to_string(m_bstTree->getStepCount()) + " steps).");
+                ? ("BST Search(" + std::to_string(val) + "): FOUND at ID #" + std::to_string(found->id) + " in " + std::to_string(m_bstTree->getStepCount()) + " steps.")
+                : ("BST Search(" + std::to_string(val) + "): NOT FOUND (" + std::to_string(m_bstTree->getStepCount()) + " steps).");
             m_animator.startOperationAnimation(m_layout, m_bstTree->getEventLog());
         }
         else if (btnId == DOCK_BST_RANGE) {
-            int center = (m_inputBuffer[0] != '\0') ? atoi(m_inputBuffer) : 50;
-            int lo = center - 20;
-            int hi = center + 20;
+            int lo = 30, hi = 70;
+            if (!parseRangeInts(m_inputBuffer, lo, hi)) {
+                m_statusBanner = "Invalid range! Enter 'lo,hi' (with lo <= hi) or a center integer.";
+                return;
+            }
             Nodearray res;
             m_bstTree->rangeQuery(lo, hi, res);
-            string listStr = "";
+            std::string listStr = "";
             for (int i = 0; i < res.getsize(); ++i) {
                 TreeNode* n = m_bstTree->findNodeById(res.getid(i));
                 if (i > 0) listStr += ", ";
-                if (n) listStr += to_string(n->key);
+                if (n) listStr += std::to_string(n->key);
             }
-            m_statusBanner = "Range [" + to_string(lo) + ", " + to_string(hi) + "] (" + to_string(res.getsize()) + " found): [" + listStr + "]";
+            m_statusBanner = "Range [" + std::to_string(lo) + ", " + std::to_string(hi) + "] (" + std::to_string(res.getsize()) + " found): [" + listStr + "]";
             m_animator.startOperationAnimation(m_layout, m_bstTree->getEventLog());
         }
         else if (btnId == DOCK_BST_MINMAX) {
             TreeNode* mn = m_bstTree->findMin();
             TreeNode* mx = m_bstTree->findMax();
-            m_statusBanner = "BST Min=" + (mn ? to_string(mn->key) : "NONE") +
-                " | Max=" + (mx ? to_string(mx->key) : "NONE") +
-                " | Height=" + to_string(m_bstTree->getHeight());
+            m_statusBanner = "BST Min=" + (mn ? std::to_string(mn->key) : "NONE") +
+                " | Max=" + (mx ? std::to_string(mx->key) : "NONE") +
+                " | Height=" + std::to_string(m_bstTree->getHeight());
+        }
+        else if (btnId == DOCK_BST_KTH) {
+            int k = 1;
+            if (m_inputBuffer[0] != '\0' && !parseStrictInt(m_inputBuffer, k)) {
+                m_statusBanner = "Enter a valid 1-based index k for BST k-th smallest.";
+                return;
+            }
+            TreeNode* res = m_bstTree->kthSmallest(k);
+            m_statusBanner = (res != nullptr)
+                ? ("BST kthSmallest(" + std::to_string(k) + ") = key " + std::to_string(res->key) + " (ID #" + std::to_string(res->id) + ")")
+                : ("BST kthSmallest(" + std::to_string(k) + ") is out of range!");
+            m_animator.startOperationAnimation(m_layout, m_bstTree->getEventLog());
         }
         else if (btnId == DOCK_RANDOM) {
-            int snapLen = 0;
-            m_hasBstUndoSnapshot = m_bstTree->serializeToBuffer(m_bstUndoSnapshot, 2048, snapLen);
+            if (m_bstTree->serializeToBuffer(tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_bstUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasBstUndoSnapshot = true;
+            }
             m_bstTree->clear();
-            for (int k = 0; k < 12; ++k) m_bstTree->insert(10 + (rand() % 90));
+            m_selectedNodeId = 0;
+            for (int k = 0; k < 12; ++k) m_bstTree->insert(10 + (std::rand() % 90));
             m_duplicateRejected = false;
-            m_statusBanner = "Generated random BST (" + to_string(m_bstTree->countNodes()) + " nodes, height=" + to_string(m_bstTree->getHeight()) + ").";
+            m_statusBanner = "Generated random BST (" + std::to_string(m_bstTree->countNodes()) + " nodes, height=" + std::to_string(m_bstTree->getHeight()) + ").";
             refreshBstLayout(false);
             fitAvlView();
         }
         else if (btnId == DOCK_CLEAR) {
-            int snapLen = 0;
-            m_hasBstUndoSnapshot = m_bstTree->serializeToBuffer(m_bstUndoSnapshot, 2048, snapLen);
+            if (m_bstTree->getRoot() != nullptr &&
+                m_bstTree->serializeToBuffer(tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                copySnapshotBuffer(m_bstUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                m_hasBstUndoSnapshot = true;
+            }
             m_bstTree->clear();
             m_selectedNodeId = 0;
             m_duplicateRejected = false;
@@ -1005,6 +1244,7 @@ void SandboxScreen::executeDockButton(int btnId) {
         }
         else if (btnId == DOCK_UNDO && m_hasBstUndoSnapshot) {
             if (m_bstTree->restoreFromBuffer(m_bstUndoSnapshot)) {
+                m_selectedNodeId = 0;
                 m_duplicateRejected = false;
                 m_statusBanner = "Undid last BST operation via snapshot.";
                 refreshBstLayout(false);
@@ -1036,9 +1276,6 @@ void SandboxScreen::update(float dt) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// handleEvent
-// ---------------------------------------------------------------------------
 void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& window) {
     auto inRect = [](float px, float py, float x, float y, float w, float h) -> bool {
         return px >= x && px <= x + w && py >= y && py <= y + h;
@@ -1083,16 +1320,19 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
         }
     }
     else if (event.type == sf::Event::MouseWheelScrolled) {
+        sf::Vector2f mp = window.mapPixelToCoords(sf::Vector2i(event.mouseWheelScroll.x, event.mouseWheelScroll.y));
+        if (mp.y < m_canvasY || mp.y > m_canvasY + m_canvasH) return;
+        if (m_modePanelOpen && inRect(mp.x, mp.y, m_modePopupX, m_modePopupY, m_modePopupW, m_modePopupH)) return;
         if (event.mouseWheelScroll.delta > 0) m_zoomFactor *= 0.88f;
         else if (event.mouseWheelScroll.delta < 0) m_zoomFactor *= 1.14f;
         if (m_zoomFactor < 0.30f) m_zoomFactor = 0.30f;
-        if (m_zoomFactor > 7.5f)  m_zoomFactor = 7.5f;
+        if (m_zoomFactor > 25.0f) m_zoomFactor = 25.0f;
         m_treeView.setSize(m_canvasW * m_zoomFactor, m_canvasH * m_zoomFactor);
     }
     else if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
         sf::Vector2f mp = window.mapPixelToCoords(sf::Vector2i(event.mouseButton.x, event.mouseButton.y));
 
-        // 1. Structure Picker popup (if open)
+        // 1. Structure Picker popup (if open, consumes clicks)
         if (m_modePanelOpen) {
             for (int i = 0; i < 4; ++i) {
                 if (UIProcedural::isPointInPill(mp.x, mp.y, m_modeBtnX[i], m_modeBtnY[i], m_modeBtnW, m_modeBtnH, m_modeBtnH * 0.5f)) {
@@ -1100,10 +1340,12 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
                     return;
                 }
             }
-            if (!inRect(mp.x, mp.y, m_modePopupX, m_modePopupY, m_modePopupW, m_modePopupH) &&
-                !UIProcedural::isPointInPill(mp.x, mp.y, m_modeToggleX, m_modeToggleY, m_modeToggleW, m_modeToggleH, m_modeToggleH * 0.5f)) {
+            if (UIProcedural::isPointInPill(mp.x, mp.y, m_modeToggleX, m_modeToggleY, m_modeToggleW, m_modeToggleH, m_modeToggleH * 0.5f)) {
                 m_modePanelOpen = false;
+                return;
             }
+            m_modePanelOpen = false;
+            return;
         }
 
         // 2. Top bar Structure Toggle button
@@ -1146,11 +1388,11 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
                     const NodeVisualLayout* nl = m_layout.findNodeById(hit);
                     if (nl != nullptr) {
                         if (m_activeMode == Mode::AVL) {
-                            m_statusBanner = "Selected Room [" + to_string(nl->key) + "] (BF=" + to_string(nl->balanceFactor) +
-                                ", sz=" + to_string(nl->size) + "). Click Rot Left / Rot Right or Delete.";
+                            m_statusBanner = "Selected Room [" + std::to_string(nl->key) + "] (BF=" + std::to_string(nl->balanceFactor) +
+                                ", sz=" + std::to_string(nl->size) + "). Click Rot Left / Rot Right or Delete.";
                         } else {
-                            m_statusBanner = "Selected Room [" + to_string(nl->key) + "] (h=" + to_string(nl->height) +
-                                ", sz=" + to_string(nl->size) + ").";
+                            m_statusBanner = "Selected Room [" + std::to_string(nl->key) + "] (h=" + std::to_string(nl->height) +
+                                ", sz=" + std::to_string(nl->size) + ").";
                         }
                     }
                     rebuildDockButtons();
@@ -1167,8 +1409,8 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
                 if (hitIdx >= 0 && hitIdx < m_maxHeap->getHeapSize()) {
                     if (m_selectedHeapIndex < 0 || m_selectedHeapIndex >= m_maxHeap->getHeapSize()) {
                         m_selectedHeapIndex = hitIdx;
-                        m_statusBanner = "Selected [" + to_string(hitIdx) + "] (val=" + to_string(m_maxHeap->getValueAt(hitIdx)) +
-                            "). Click another active node/cell to swap, or click Heapify.";
+                        m_statusBanner = "Selected [" + std::to_string(hitIdx) + "] (val=" + std::to_string(m_maxHeap->getValueAt(hitIdx)) +
+                            "). Click another active node/cell to swap, or click Sift Down / Sift Up.";
                     } else if (m_selectedHeapIndex == hitIdx) {
                         m_selectedHeapIndex = -1;
                         m_statusBanner = "Selection cleared.";
@@ -1176,14 +1418,20 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
                         int a = m_selectedHeapIndex;
                         int b = hitIdx;
                         m_selectedHeapIndex = -1;
+                        char tempSnap[SB_SNAPSHOT_CAPACITY];
                         int snapLen = 0;
-                        m_hasHeapUndoSnapshot = m_saveManager.captureHeapSnapshot(*m_maxHeap, m_heapUndoSnapshot, 4096, snapLen);
+                        bool snapOk = m_saveManager.captureHeapSnapshot(*m_maxHeap, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen);
                         m_heapAnimator.capturePreOperationState(*m_maxHeap);
-                        m_maxHeap->swapIndices(a, b, HEAP_SWAP_MANUAL);
-                        m_statusBanner = "Swapped [" + to_string(a) + "] <-> [" + to_string(b) + "] (valid Max Heap: " +
-                            string(m_maxHeap->isMaxHeap() ? "YES" : "NO") + ").";
-                        refreshHeapLayout(true);
-                        rebuildDockButtons();
+                        if (m_maxHeap->swapIndices(a, b, HEAP_SWAP_MANUAL)) {
+                            if (snapOk) {
+                                copySnapshotBuffer(m_heapUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                                m_hasHeapUndoSnapshot = true;
+                            }
+                            m_statusBanner = "Swapped [" + std::to_string(a) + "] <-> [" + std::to_string(b) + "] (valid Max Heap: " +
+                                std::string(m_maxHeap->isMaxHeap() ? "YES" : "NO") + ").";
+                            refreshHeapLayout(true);
+                            rebuildDockButtons();
+                        }
                     }
                 } else {
                     m_selectedHeapIndex = -1;
@@ -1225,12 +1473,19 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
             bool isDigit = (key >= sf::Keyboard::Num0 && key <= sf::Keyboard::Num9) ||
                            (key >= sf::Keyboard::Numpad0 && key <= sf::Keyboard::Numpad9);
             bool isMinus = (key == sf::Keyboard::Hyphen);
+            bool isComma = (key == sf::Keyboard::Comma) &&
+                           (m_activeMode == Mode::BST || m_activeMode == Mode::AVL);
 
-            if ((isDigit || isMinus) && len < 31) {
+            if ((isDigit || isMinus || isComma) && len < 31) {
                 char ch = '\0';
                 if (key >= sf::Keyboard::Num0 && key <= sf::Keyboard::Num9) ch = static_cast<char>('0' + (key - sf::Keyboard::Num0));
                 else if (key >= sf::Keyboard::Numpad0 && key <= sf::Keyboard::Numpad9) ch = static_cast<char>('0' + (key - sf::Keyboard::Numpad0));
-                else if (isMinus && len == 0) ch = '-';
+                else if (isMinus && (len == 0 || m_inputBuffer[len - 1] == ',')) ch = '-';
+                else if (isComma && len > 0) {
+                    bool hasComma = false;
+                    for (int i = 0; i < len; ++i) if (m_inputBuffer[i] == ',') hasComma = true;
+                    if (!hasComma) ch = ',';
+                }
                 if (ch != '\0') {
                     m_inputBuffer[len] = ch;
                     m_inputBuffer[len + 1] = '\0';
@@ -1255,39 +1510,74 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
             else if (key == sf::Keyboard::F) { fitActiveView(); }
             else if (key == sf::Keyboard::Z) { executeDockButton(DOCK_UNDO); }
             else if (key == sf::Keyboard::G) {
+                char tempSnap[SB_SNAPSHOT_CAPACITY];
+                int snapLen = 0;
+                m_selectedNodeId = 0;
+                m_selectedHeapIndex = -1;
                 if (m_activeMode == Mode::AVL) {
+                    if (m_saveManager.captureSnapshot(*m_avlTree, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                        copySnapshotBuffer(m_undoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                        m_hasUndoSnapshot = true;
+                    }
                     m_avlTree->clear();
                     m_avlTree->setEventRecording(false);
                     for (int i = 1; i <= 200; ++i) m_avlTree->insert(i * 5);
                     m_avlTree->setEventRecording(true);
-                    m_statusBanner = "Generated 200-node AVL tree (height=" + to_string(m_avlTree->getHeight(m_avlTree->getRoot())) + "). Scroll to zoom, drag to pan, F to fit!";
+                    m_statusBanner = "Generated 200-node AVL tree (height=" + std::to_string(m_avlTree->getHeight(m_avlTree->getRoot())) + "). Scroll to zoom, drag to pan, F to fit!";
                     refreshAvlLayout(false);
                     fitAvlView();
                 } else if (m_activeMode == Mode::MaxHeap) {
+                    if (m_saveManager.captureHeapSnapshot(*m_maxHeap, tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                        copySnapshotBuffer(m_heapUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                        m_hasHeapUndoSnapshot = true;
+                    }
                     int bigArr[200];
-                    for (int i = 0; i < 200; ++i) bigArr[i] = 1 + (rand() % 999);
+                    for (int i = 0; i < 200; ++i) bigArr[i] = 1 + (std::rand() % 999);
                     m_maxHeap->setEventRecording(false);
                     m_maxHeap->buildMaxHeap(bigArr, 200);
                     m_maxHeap->setEventRecording(true);
-                    m_statusBanner = "Generated 200-node Max Heap (height=" + to_string(m_maxHeap->getTreeHeight()) +
-                        ", valid=" + string(m_maxHeap->isValid() ? "YES" : "NO") + "). Scroll to zoom, drag to pan, F to fit!";
+                    m_statusBanner = "Generated 200-node Max Heap (height=" + std::to_string(m_maxHeap->getTreeHeight()) +
+                        ", valid=" + std::string(m_maxHeap->isValid() ? "YES" : "NO") + "). Scroll to zoom, drag to pan, F to fit!";
                     refreshHeapLayout(false);
                     fitHeapView();
+                } else if (m_activeMode == Mode::BST) {
+                    if (m_bstTree->serializeToBuffer(tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                        copySnapshotBuffer(m_bstUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                        m_hasBstUndoSnapshot = true;
+                    }
+                    m_bstTree->clear();
+                    m_bstTree->setEventRecording(false);
+                    for (int i = 0; i < 60; ++i) m_bstTree->insert(1 + (std::rand() % 999));
+                    m_bstTree->setEventRecording(true);
+                    m_statusBanner = "Generated large random BST (" + std::to_string(m_bstTree->countNodes()) + " nodes, height=" + std::to_string(m_bstTree->getHeight()) + "). Scroll to zoom, F to fit!";
+                    refreshBstLayout(false);
+                    fitAvlView();
+                } else if (m_activeMode == Mode::BinaryTree) {
+                    if (m_binaryTree->serializeToBuffer(tempSnap, SB_SNAPSHOT_CAPACITY, snapLen)) {
+                        copySnapshotBuffer(m_btUndoSnapshot, tempSnap, SB_SNAPSHOT_CAPACITY);
+                        m_hasBtUndoSnapshot = true;
+                    }
+                    m_binaryTree->clear();
+                    TreeNode* nodes[63];
+                    for (int i = 0; i < 63; ++i) nodes[i] = new TreeNode(m_binaryTree->getNextId(), 10 + (std::rand() % 900));
+                    for (int i = 0; i < 63; ++i) {
+                        int l = 2 * i + 1, r = 2 * i + 2;
+                        if (l < 63) { nodes[i]->left = nodes[l]; nodes[l]->parent = nodes[i]; }
+                        if (r < 63) { nodes[i]->right = nodes[r]; nodes[r]->parent = nodes[i]; }
+                    }
+                    m_binaryTree->setRoot(nodes[0]);
+                    m_statusBanner = "Generated 63-node complete Binary Tree (height=" + std::to_string(m_binaryTree->getHeight()) + "). Scroll to zoom, F to fit!";
+                    refreshBinaryLayout(false);
+                    fitAvlView();
                 }
+                rebuildDockButtons();
             }
-            else if (key == sf::Keyboard::K && m_activeMode == Mode::AVL) {
-                int k = (m_inputBuffer[0] != '\0') ? atoi(m_inputBuffer) : 1;
-                AVLNode* res = m_avlTree->kth(k);
-                m_statusBanner = (res != nullptr)
-                    ? ("kth(" + to_string(k) + ") = key " + to_string(res->key) + " (ID #" + to_string(res->id) + ")")
-                    : ("kth(" + to_string(k) + ") is out of range!");
-                m_animator.startOperationAnimation(m_layout, m_avlTree->getEventLog());
+            else if (key == sf::Keyboard::K) {
+                if (m_activeMode == Mode::AVL) executeDockButton(DOCK_AVL_KTH);
+                else if (m_activeMode == Mode::BST) executeDockButton(DOCK_BST_KTH);
             }
             else if (key == sf::Keyboard::R && m_activeMode == Mode::AVL) {
-                int q = (m_inputBuffer[0] != '\0') ? atoi(m_inputBuffer) : 50;
-                int r = m_avlTree->rank(q);
-                m_statusBanner = "rank(" + to_string(q) + ") = " + to_string(r) + " keys <= " + to_string(q);
-                m_animator.startOperationAnimation(m_layout, m_avlTree->getEventLog());
+                executeDockButton(DOCK_AVL_RANK);
             }
             else if ((key == sf::Keyboard::L || key == sf::Keyboard::P) && m_activeMode == Mode::AVL && m_selectedNodeId > 0) {
                 triggerManualRotation(key == sf::Keyboard::L);
@@ -1312,11 +1602,9 @@ void SandboxScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
     }
 }
 
-// ---------------------------------------------------------------------------
-// draw
-// ---------------------------------------------------------------------------
 void SandboxScreen::draw(sf::RenderWindow& window) {
     sf::Vector2u curSize = window.getSize();
+    if (curSize.x == 0u || curSize.y == 0u) return;
     if (sbAbs(static_cast<float>(curSize.x) - m_windowSize.x) > 1.0f ||
         sbAbs(static_cast<float>(curSize.y) - m_windowSize.y) > 1.0f) {
         updateLayout(static_cast<float>(curSize.x), static_cast<float>(curSize.y));
@@ -1369,16 +1657,22 @@ void SandboxScreen::draw(sf::RenderWindow& window) {
         m_modeToggleX, m_modeToggleY, m_modeToggleW, m_modeToggleH,
         m_modeToggleHovered, false, true, m_modePanelOpen);
     if (m_fontLoaded) {
-        string toggleLbl = string("STRUCTURE: ") + modeDisplayName(m_activeMode) + (m_modePanelOpen ? "  ^" : "  v");
+        std::string toggleLbl = std::string("STRUCTURE: ") + modeDisplayName(m_activeMode) + (m_modePanelOpen ? "  ^" : "  v");
         GameFonts::drawGartuxText(window, toggleLbl,
             m_modeToggleX + m_modeToggleW * 0.5f, m_modeToggleY + m_modeToggleH * 0.5f,
             GameFonts::scaleFont(12u), sf::Color::White, sf::Text::Bold, m_font, true, true);
     }
 
-    // Status banner in top bar (Gartux Grid Trial)
+    // Status banner in top bar (clipped so it never overlaps < MAIN MENU)
     if (m_fontLoaded) {
-        GameFonts::drawGartuxText(window, m_statusBanner,
-            m_modeToggleX + m_modeToggleW + 20.0f, m_topBarH * 0.5f,
+        float bannerX = m_modeToggleX + m_modeToggleW + 18.0f;
+        float maxBannerW = m_backBtnX - bannerX - 14.0f;
+        std::string displayBanner = m_statusBanner;
+        if (maxBannerW > 80.0f && static_cast<int>(displayBanner.size()) > 95) {
+            displayBanner = displayBanner.substr(0, 92) + "...";
+        }
+        GameFonts::drawGartuxText(window, displayBanner,
+            bannerX, m_topBarH * 0.5f,
             GameFonts::scaleFont(11u),
             m_duplicateRejected ? sf::Color(255, 105, 105) : sf::Color(255, 225, 115),
             sf::Text::Regular, m_font, false, true);
@@ -1418,16 +1712,23 @@ void SandboxScreen::draw(sf::RenderWindow& window) {
         if (m_fontLoaded) {
             GameFonts::drawGartuxText(window, b.label,
                 b.x + b.w * 0.5f, b.y + b.h * 0.5f,
-                GameFonts::scaleFont(12u),
+                GameFonts::scaleFont(11u),
                 b.enabled ? sf::Color::White : sf::Color(150, 158, 182),
                 sf::Text::Bold, m_font, true, true);
         }
     }
 
     if (m_fontLoaded) {
-        string hintLine = (m_activeMode == Mode::MaxHeap)
-            ? "Wheel: Zoom  |  Drag Canvas: Pan  |  Click 2 Active Nodes/Cells: Swap  |  G: 200-Node Stress  |  Z: Undo  |  F: Fit  |  Space/Arrows: Step"
-            : "Wheel: Zoom  |  Drag Canvas: Pan  |  Click Node: Select  |  K: kth  |  R: rank  |  G: 200-Node Stress  |  Z: Undo  |  F: Fit  |  Space/Arrows: Step";
+        std::string hintLine;
+        if (m_activeMode == Mode::MaxHeap) {
+            hintLine = "Wheel: Zoom  |  Drag Canvas: Pan  |  Click 2 Active Nodes/Cells: Swap  |  G: 200-Node Stress  |  Z: Undo  |  F: Fit  |  Space/Arrows: Step";
+        } else if (m_activeMode == Mode::AVL) {
+            hintLine = "Wheel: Zoom  |  Drag Canvas: Pan  |  Click Node: Select  |  L/P: Rotate  |  K: k-th  |  R: Rank  |  G: 200-Node Stress  |  Z: Undo  |  F: Fit  |  Space/Arrows: Step";
+        } else if (m_activeMode == Mode::BST) {
+            hintLine = "Wheel: Zoom  |  Drag Canvas: Pan  |  Click Node: Select  |  Box 'lo,hi': Range  |  K: k-th  |  G: Stress Test  |  Z: Undo  |  F: Fit  |  Space/Arrows: Step";
+        } else {
+            hintLine = "Wheel: Zoom  |  Drag Canvas: Pan  |  Click Node: Select  |  Trav: Cycles Pre/In/Post/Level  |  G: 63-Node Tree  |  Z: Undo  |  F: Fit  |  Space/Arrows: Step";
+        }
         GameFonts::drawGartuxText(window, hintLine,
             18.0f, m_windowSize.y - 26.0f,
             GameFonts::scaleFont(10u), sf::Color(175, 195, 235, 215),
@@ -1466,9 +1767,6 @@ void SandboxScreen::draw(sf::RenderWindow& window) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// getNextScreen / resetNextScreen / onEnter
-// ---------------------------------------------------------------------------
 int SandboxScreen::getNextScreen() const {
     return m_returnToMenu ? ScreenID::MAIN_MENU : ScreenID::NONE;
 }
@@ -1484,6 +1782,12 @@ void SandboxScreen::onEnter() {
     m_inputBuffer[0] = '\0';
     m_backBtnHovered = false;
     m_backBtnPressed = false;
+    m_selectedNodeId = 0;
+    m_hoveredNodeId = 0;
+    m_selectedHeapIndex = -1;
+    m_hoveredHeapIndex = -1;
+    m_isPanning = false;
+    m_duplicateRejected = false;
 
     updateInputTextDisplay();
     updateLayout(m_windowSize.x, m_windowSize.y);

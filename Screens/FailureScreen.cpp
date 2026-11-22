@@ -5,10 +5,6 @@
 #include <cmath>
 
 using namespace std;
-
-// ---------------------------------------------------------------------------
-// Anonymous namespace – local helpers
-// ---------------------------------------------------------------------------
 namespace {
 
     inline float numMin(float a, float b) { return (a < b) ? a : b; }
@@ -222,6 +218,7 @@ bool FailureScreen::loadFont(const std::string& fontPath) {
     if (!m_fontLoaded) {
         const char* fallbacks[] = {
             "assets/Fonts/SuperShiny-0v0rG.ttf", "SuperShiny-0v0rG.ttf",
+            "../assets/Fonts/SuperShiny-0v0rG.ttf", "../../assets/Fonts/SuperShiny-0v0rG.ttf",
             "assets/font.ttf", "arial.ttf",
             "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"
         };

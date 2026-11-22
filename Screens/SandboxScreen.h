@@ -46,7 +46,8 @@ public:
     void onEnter() override;
 
 private:
-    static const int MAX_DOCK_BUTTONS = 9;
+    static const int MAX_DOCK_BUTTONS = 14;
+    static const int SB_SNAPSHOT_CAPACITY = 16384;
 
     struct DockButton {
         int id;
@@ -130,6 +131,7 @@ private:
 
     // State
     int  m_activeMode;
+    int  m_btTraversalMode;
     bool m_inputFocused;
     bool m_returnToMenu;
     char m_inputBuffer[32];
@@ -137,22 +139,22 @@ private:
     // AVL Sandbox Model & Visualisation (Act 3)
     AVLTree*            m_avlTree;
     SaveManager         m_saveManager;
-    char                m_undoSnapshot[2048];
+    char                m_undoSnapshot[SB_SNAPSHOT_CAPACITY];
     bool                m_hasUndoSnapshot;
     LayoutEngine        m_layout;
     AnimationController m_animator;
 
     // BinaryTree & BST Sandbox Models (Act 1 & Act 2)
     BinaryTree*         m_binaryTree;
-    char                m_btUndoSnapshot[2048];
+    char                m_btUndoSnapshot[SB_SNAPSHOT_CAPACITY];
     bool                m_hasBtUndoSnapshot;
     BST*                m_bstTree;
-    char                m_bstUndoSnapshot[2048];
+    char                m_bstUndoSnapshot[SB_SNAPSHOT_CAPACITY];
     bool                m_hasBstUndoSnapshot;
 
     // MaxHeap Sandbox Model & Visualisation (Act 4)
     MaxHeap*                m_maxHeap;
-    char                    m_heapUndoSnapshot[4096];
+    char                    m_heapUndoSnapshot[SB_SNAPSHOT_CAPACITY];
     bool                    m_hasHeapUndoSnapshot;
     HeapLayoutEngine        m_heapLayout;
     HeapAnimationController m_heapAnimator;

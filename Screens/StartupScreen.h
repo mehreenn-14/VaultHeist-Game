@@ -15,8 +15,6 @@ class StartupScreen : public Screen {
 public:
     StartupScreen();
     ~StartupScreen() override;
-
-    // Owns raw pointers: copying would cause double deletes.
     StartupScreen(const StartupScreen&) = delete;
     StartupScreen& operator=(const StartupScreen&) = delete;
 
@@ -64,8 +62,6 @@ private:
     void updateButtonVisuals();
     void setMousePosition(const sf::Vector2f& mousePos);
     void destroyTexts();
-
-    // Zero-allocation procedural render passes
     void drawFogLayers(sf::RenderWindow& window, float alphaMul);
     void drawWaterRipples(sf::RenderWindow& window, float alphaMul);
     void drawDustMotes(sf::RenderWindow& window, float alphaMul);
@@ -84,7 +80,6 @@ private:
     float              m_bgBaseScale;
     sf::Vector2f       m_bgBasePos;
 
-    // Cached procedural textures (built once, zero per-frame allocations)
     sf::Texture m_vignetteTexture;
     sf::Sprite  m_vignetteSprite;
     sf::Texture m_glowTexture;

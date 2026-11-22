@@ -18,6 +18,7 @@
 
 class CampaignScreen;
 class ResultScreen;
+class PlaceholderScreen;
 
 const int MAX_TOOLBAR_BUTTONS = 8;
 
@@ -44,9 +45,11 @@ class GameplayScreen : public Screen
 	bool m_isPaused;
 	bool m_isEndlessScreen;
 	bool m_hasPreOpSnapshot;
+	bool m_returningFromSettings;
 
 	CampaignScreen* m_campaignScreen;
 	ResultScreen* m_resultScreen;
+	PlaceholderScreen* m_settingsScreen;
 
 	// Tree canvas camera (zoom & pan)
 	sf::View m_treeView;
@@ -65,8 +68,17 @@ class GameplayScreen : public Screen
 	sf::Vector2f m_dragCurrentWorldPos;
 	sf::Vector2f m_lastMouseScreenPos;
 
+	// Level 1.2 interactive room-token drag state
+	bool m_isDraggingToken;
+	int m_draggedTokenIndex;
+	sf::Vector2f m_dragTokenScreenPos;
+
 	// Hint banner toggle
 	bool m_showHintBanner;
+
+	// Act 2.5 narrative transition cutscene overlay
+	bool m_showAct25Cutscene;
+	bool m_act25CutsceneDismissed;
 
 	// Level instructions popup (fully opaque, theme-matched)
 	bool m_showInstructionPopup;
@@ -95,14 +107,19 @@ class GameplayScreen : public Screen
 	float m_toolBtnY[MAX_TOOLBAR_BUTTONS];
 	float m_toolBtnW[MAX_TOOLBAR_BUTTONS];
 	float m_toolBtnH[MAX_TOOLBAR_BUTTONS];
-	string m_toolBtnLabels[MAX_TOOLBAR_BUTTONS];
+	std::string m_toolBtnLabels[MAX_TOOLBAR_BUTTONS];
 	int m_hoveredToolBtn;
 	sf::VertexArray m_toolBtnGlowVA;
 	sf::VertexArray m_toolBtnBodyVA;
 	sf::VertexArray m_toolBtnSheenVA;
 	sf::VertexArray m_toolBtnOutlineVA;
 
-	// Scrubber bar geometry
+	// Speed slider & Scrubber bar geometry
+	float m_speedSliderX;
+	float m_speedSliderY;
+	float m_speedSliderW;
+	float m_speedSliderH;
+	bool m_isDraggingSpeed;
 	float m_scrubberX;
 	float m_scrubberY;
 	float m_scrubberW;
@@ -111,6 +128,7 @@ class GameplayScreen : public Screen
 
 	int m_nextScreen;
 	float m_endDelayTimer;
+	bool m_endTransitionSent;
 
 public:
 	GameplayScreen(bool endlessMode = false);
@@ -118,7 +136,7 @@ public:
 	GameplayScreen(const GameplayScreen&) = delete;
 	GameplayScreen& operator=(const GameplayScreen&) = delete;
 
-	void bindScreens(CampaignScreen* campaign, ResultScreen* result);
+	void bindScreens(CampaignScreen* campaign, ResultScreen* result, PlaceholderScreen* settings = nullptr);
 	void startCampaignLevel(int levelId);
 	LevelManager* getLevelManager();
 	bool isAlarmActive() const;
@@ -136,8 +154,9 @@ private:
 	static void onTreeWillMutateCallback(void* userData);
 	static void onTreeDidMutateCallback(void* userData);
 
+	void resetInteractionState();
 	bool loadFont();
-	bool loadBackground(const string& path);
+	bool loadBackground(const std::string& path);
 	void updateLayout(float winW, float winH);
 	void refreshTreeLayout(bool animateFromPrevious);
 	void fitTreeToView();
@@ -148,4 +167,6 @@ private:
 	void drawEventLogPanel(sf::RenderWindow& window);
 	void drawToolbar(sf::RenderWindow& window);
 	void drawInstructionPopup(sf::RenderWindow& window);
+	void drawAct25Cutscene(sf::RenderWindow& window);
+	void drawAct1TokenTrayAndSlots(sf::RenderWindow& window);
 };

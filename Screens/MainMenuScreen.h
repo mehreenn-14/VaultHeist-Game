@@ -6,13 +6,6 @@
 #include <SFML/System.hpp>
 #include <string>
 
-// ---------------------------------------------------------------------------
-// MainMenuScreen - shown right after the startup screen.
-//
-// Buttons (in order): Campaign Map, Sandbox, Settings, Quit, Endless,
-// Leaderboard. Mouse hover / click and Up / Down + Enter are supported.
-// Background: result_screen.jpg (cover-scaled).
-// ---------------------------------------------------------------------------
 
 class MainMenuScreen : public Screen {
 public:

@@ -10,7 +10,6 @@
 #include <fstream>
 #include <string>
 
-// Add to Screen.h ScreenID namespace: static const int SANDBOX = 4; static const int PAUSE = 5;
 
 class GameplayScreen;
 

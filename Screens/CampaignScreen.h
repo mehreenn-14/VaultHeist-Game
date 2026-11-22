@@ -1,5 +1,4 @@
 #pragma once
-// FROZEN — do not modify layout. See instruction manual Part 1A.
 
 #include "Screen.h"
 #include "LevelManager.h"
@@ -14,25 +13,23 @@
 class GameplayScreen;
 class PlaceholderScreen;
 
-// FROZEN — do not modify layout. See instruction manual Part 1A.
 static const int MAX_NODES     = 24;
 static const int MAX_PARTICLES = 80;
 static const int MAX_PATHS     = MAX_NODES * 2;
 static const float MAP_HEIGHT  = 2400.0f;
 
-// FROZEN — do not modify layout. See instruction manual Part 1A.
 struct MapNode {
     int   id;
     float x, y;
     int   act;
-    int   levelId;         // matches LevelDefinition::levelId, or -1 if not implemented
+    int   levelId;         
     const char* label;     // from CAMPAIGN[]
-    bool  implemented;     // false for Act 1, 2, 4
+    bool  implemented;     
     bool  isUnlocked;
     bool  isCompleted;
     bool  isBoss;
     int   bestStars;
-    int   connectsTo[2];   // 0-based indices into m_nodes[], -1 = none
+    int   connectsTo[2];   
 };
 
 class CampaignScreen : public Screen {
@@ -56,6 +53,7 @@ public:
     void setGameplayScreen(GameplayScreen* gpScreen);
     void setNotImplementedScreen(PlaceholderScreen* niScreen);
     void recordLevelCompletion(int levelId, int stars, int score);
+    void reloadSaveProgress();
     int  getSelectedLevel() const;
 
 private:
@@ -100,6 +98,7 @@ private:
     void drawPaths(sf::RenderWindow& window);
     void drawNodes(sf::RenderWindow& window);
     void drawKeyIcon(sf::RenderWindow& window, float cx, float cy, float scale, sf::Color col);
+    void drawPadlockIcon(sf::RenderWindow& window, float cx, float cy, float scale, sf::Color col);
     void drawSkullIcon(sf::RenderWindow& window, float cx, float cy, float scale);
     void drawInfinityIcon(sf::RenderWindow& window, float cx, float cy, float scale, sf::Color col);
     void drawQuestionIcon(sf::RenderWindow& window, float cx, float cy, float scale, sf::Color col);

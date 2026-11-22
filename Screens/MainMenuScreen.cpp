@@ -18,7 +18,7 @@ namespace {
     }
 
     const char* MENU_LABELS[MainMenuScreen::BUTTON_COUNT] = {
-        "CAMPAIGN MAP", "SANDBOX", "SETTINGS", "QUIT", "ENDLESS", "LEADERBOARD"
+        "CAMPAIGN MAP", "ENDLESS", "SANDBOX", "LEADERBOARD", "SETTINGS", "QUIT"
     };
 }
 
@@ -137,13 +137,15 @@ bool MainMenuScreen::loadFont(const std::string& fontPath) {
 }
 
 bool MainMenuScreen::loadBackground(const std::string& texturePath) {
-    std::string candidates[3] = {
+    std::string candidates[5] = {
         texturePath,
         "assets/Backgrounds/" + texturePath,
+        "../assets/Backgrounds/" + texturePath,
+        "../../assets/Backgrounds/" + texturePath,
         "assets/images/" + texturePath
     };
 
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 5; ++i) {
         if (menuFileExists(candidates[i]) && m_bgTexture.loadFromFile(candidates[i])) {
             m_bgTexture.setSmooth(true);
             delete m_bgSprite;
@@ -277,8 +279,7 @@ void MainMenuScreen::rebuildButton(int index) {
 
 int MainMenuScreen::hitTest(float px, float py) const {
     for (int i = 0; i < BUTTON_COUNT; ++i) {
-        if (px >= m_btnX[i] && px <= m_btnX[i] + m_btnW &&
-            py >= m_btnY[i] && py <= m_btnY[i] + m_btnH) {
+        if (UIProcedural::isPointInPill(px, py, m_btnX[i], m_btnY[i], m_btnW, m_btnH, m_btnH * 0.5f)) {
             return i;
         }
     }
@@ -289,11 +290,11 @@ void MainMenuScreen::activate(int index) {
     if (index < 0 || index >= BUTTON_COUNT) return;
 
     if (index == 0)      m_nextScreen = ScreenID::CAMPAIGN_MAP;
-    else if (index == 1) m_nextScreen = ScreenID::SANDBOX;
-    else if (index == 2) m_nextScreen = ScreenID::SETTINGS;
-    else if (index == 3) m_quitRequested = true;
-    else if (index == 4) m_nextScreen = ScreenID::ENDLESS;
-    else if (index == 5) m_nextScreen = ScreenID::LEADERBOARD;
+    else if (index == 1) m_nextScreen = ScreenID::ENDLESS;
+    else if (index == 2) m_nextScreen = ScreenID::SANDBOX;
+    else if (index == 3) m_nextScreen = ScreenID::LEADERBOARD;
+    else if (index == 4) m_nextScreen = ScreenID::SETTINGS;
+    else if (index == 5) m_quitRequested = true;
 
     cout << "[MainMenuScreen] Selected: " << MENU_LABELS[index] << endl;
 }
@@ -416,7 +417,6 @@ void MainMenuScreen::draw(sf::RenderWindow& window) {
         window.draw(*m_bgSprite);
     }
 
-    // Dark scrim keeps the panel and text readable over the art.
     sf::RectangleShape scrim(sf::Vector2f(m_windowSize.x, m_windowSize.y));
     scrim.setFillColor(sf::Color(10, 13, 28, 120));
     window.draw(scrim);
@@ -431,7 +431,7 @@ void MainMenuScreen::draw(sf::RenderWindow& window) {
             GameFonts::drawGartuxText(window, m_taglineText->getString().toAnsiString(),
                 m_taglineText->getPosition().x, m_taglineText->getPosition().y,
                 m_taglineText->getCharacterSize(), m_taglineText->getFillColor(),
-                m_taglineText->getStyle(), m_font, true, true);
+                m_taglineText->getStyle(), m_font, true, false);
         }
     }
 
@@ -442,7 +442,6 @@ void MainMenuScreen::draw(sf::RenderWindow& window) {
         if (m_btnText[i] != nullptr) window.draw(*m_btnText[i]);
     }
 
-    // Focus caret: non-colour signal for the keyboard selection.
     if (m_selected >= 0 && m_selected < BUTTON_COUNT) {
         m_caret.setPosition(m_btnX[m_selected] - 26.0f,
                             m_btnY[m_selected] + m_btnH * 0.5f - 8.0f);
@@ -453,6 +452,6 @@ void MainMenuScreen::draw(sf::RenderWindow& window) {
         GameFonts::drawGartuxText(window, m_footerText->getString().toAnsiString(),
             m_footerText->getPosition().x, m_footerText->getPosition().y,
             m_footerText->getCharacterSize(), m_footerText->getFillColor(),
-            m_footerText->getStyle(), m_font, true, true);
+            m_footerText->getStyle(), m_font, true, false);
     }
 }

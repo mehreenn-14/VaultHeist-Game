@@ -162,6 +162,7 @@ namespace UIProcedural {
     }
 
     void buildRoundedRectangle(sf::VertexArray& va, float x, float y, float width, float height, float radius, sf::Color colorLeft, sf::Color colorRight, int pointsPerCorner) {
+        va.clear();
         if (width <= 0.0f || height <= 0.0f) return;
         pointsPerCorner = numClampInt(pointsPerCorner, 2, 16);
         radius = numMax(0.0f, numMin(radius, numMin(width * 0.5f, height * 0.5f)));
@@ -208,6 +209,7 @@ namespace UIProcedural {
     }
 
     void buildRoundedRectangleOutline(sf::VertexArray& va, float x, float y, float width, float height, float radius, float thickness, sf::Color colorLeft, sf::Color colorRight, int pointsPerCorner) {
+        va.clear();
         if (width <= 0.0f || height <= 0.0f || thickness <= 0.0f) return;
         pointsPerCorner = numClampInt(pointsPerCorner, 2, 16);
 
@@ -283,11 +285,7 @@ namespace UIProcedural {
     }
 }
 
-// ---------------------------------------------------------------------------
-// StartupScreen — Classy, minimalist cinematic title screen with rolling fBm
-//                 cavern fog, water reflections, lantern flicker, and a real
-//                 game loading simulation transitioning into START GAME
-// ---------------------------------------------------------------------------
+
 StartupScreen::StartupScreen()
     : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT))
     , m_bgSprite(nullptr)
@@ -428,8 +426,9 @@ bool StartupScreen::loadFont(const std::string& fontPath) {
     if (!fontPath.empty() && fileExists(fontPath) && m_font.loadFromFile(fontPath)) m_fontLoaded = true;
     if (!m_fontLoaded) {
         const char* fallbackPaths[] = {
-            "assets/Fonts/SuperShiny-0v0rG.ttf", "SuperShiny-0v0rG.ttf", "assets/font.ttf",
-            "arial.ttf", "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"
+            "assets/Fonts/SuperShiny-0v0rG.ttf", "SuperShiny-0v0rG.ttf",
+            "../assets/Fonts/SuperShiny-0v0rG.ttf", "../../assets/Fonts/SuperShiny-0v0rG.ttf",
+            "assets/font.ttf", "arial.ttf", "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"
         };
         for (const char* path : fallbackPaths) {
             if (fileExists(path) && m_font.loadFromFile(path)) { m_fontLoaded = true; break; }
@@ -483,12 +482,13 @@ bool StartupScreen::loadFont(const std::string& fontPath) {
 }
 
 bool StartupScreen::loadBackground(const std::string& texturePath) {
-    std::string candidates[3] = {
+    std::string candidates[4] = {
         texturePath,
         "assets/Backgrounds/" + texturePath,
-        "../assets/Backgrounds/" + texturePath
+        "../assets/Backgrounds/" + texturePath,
+        "../../assets/Backgrounds/" + texturePath
     };
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         if (fileExists(candidates[i]) && m_bgTexture.loadFromFile(candidates[i])) {
             m_bgTexture.setSmooth(true);
             delete m_bgSprite;
@@ -1043,7 +1043,7 @@ void StartupScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
                 m_loadingComplete = true;
                 return;
             }
-            if (m_isHovered) {
+            if (m_readyReveal > 0.35f && m_isHovered) {
                 m_isPressed = true;
                 updateButtonVisuals();
             }
@@ -1053,7 +1053,7 @@ void StartupScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
         if (event.mouseButton.button == sf::Mouse::Left) {
             sf::Vector2f mousePos = window.mapPixelToCoords(sf::Vector2i(event.mouseButton.x, event.mouseButton.y));
             setMousePosition(mousePos);
-            if (m_loadingComplete && m_isPressed && m_isHovered) {
+            if (m_loadingComplete && m_readyReveal > 0.35f && m_isPressed && m_isHovered) {
                 m_transitionTriggered = true;
                 cout << "[StartupScreen] START GAME clicked! Entering Main Menu..." << endl;
             }
@@ -1067,7 +1067,7 @@ void StartupScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& 
                 m_loadProgress = 1.0f;
                 m_loadingComplete = true;
             }
-            else {
+            else if (m_readyReveal > 0.35f) {
                 m_transitionTriggered = true;
                 cout << "[StartupScreen] Start triggered via keyboard! Entering Main Menu..." << endl;
             }
@@ -1093,6 +1093,7 @@ void StartupScreen::onEnter() {
     m_isPressed = false;
     m_transitionTriggered = false;
     m_hoverProgress = 0.0f;
+    m_animTime = 0.0f;
     m_loadElapsed = 0.0f;
     m_loadProgress = 0.0f;
     m_loadingComplete = false;
@@ -1240,7 +1241,9 @@ void StartupScreen::draw(sf::RenderWindow& window) {
             float sweepPeriod = (m_hoverProgress > 0.25f) ? 1.85f : 3.6f;
             float btnCycle = std::fmod(m_animTime, sweepPeriod);
             if (btnCycle < 0.85f) {
-                drawSweepSheen(window, m_btnX, m_btnY + hoverLift + btnDy, m_btnWidth, m_btnHeight,
+                float pressInset = m_isPressed ? 2.0f : 0.0f;
+                drawSweepSheen(window, m_btnX + pressInset, m_btnY + hoverLift + pressInset + btnDy,
+                               m_btnWidth - pressInset * 2.0f, m_btnHeight - pressInset * 2.0f,
                                btnCycle / 0.85f, sf::Color(255, 245, 255, static_cast<sf::Uint8>(54.0f + 42.0f * m_hoverProgress)));
             }
             window.draw(m_btnOutlineVA, btnState);

@@ -1,4 +1,3 @@
-// FROZEN — do not modify layout. See instruction manual Part 1A.
 #include "CampaignScreen.h"
 #include "GameplayScreen.h"
 #include "PlaceholderScreen.h"
@@ -6,6 +5,7 @@
 #include "Renderer.h"
 #include "SaveManager.h"
 #include "GameFonts.h"
+#include "GameSettings.h"
 #include <iostream>
 #include <fstream>
 #include <cmath>
@@ -13,21 +13,19 @@
 
 using namespace std;
 
-// ---------------------------------------------------------------------------
-// Anonymous-namespace utilities
-// ---------------------------------------------------------------------------
 namespace {
     inline float numMin(float a, float b) { return (a < b) ? a : b; }
     inline float numMax(float a, float b) { return (a > b) ? a : b; }
     inline float numAbs(float a)          { return (a < 0.0f) ? -a : a; }
     inline float numClampF(float v, float lo, float hi) {
-        if (v < lo) return lo; if (v > hi) return hi; return v;
+        if (v < lo) return lo;
+        if (v > hi) return hi;
+        return v;
     }
     inline bool fileExists(const std::string& path) {
         std::ifstream f(path.c_str());
         return f.good();
     }
-    // Simple LCG for particle initialisation (avoids <cstdlib>)
     static unsigned int s_lcg = 1234567u;
     inline unsigned int lcgNext()                { s_lcg = s_lcg * 1664525u + 1013904223u; return s_lcg; }
     inline float        lcgF(float lo, float hi) { return lo + (lcgNext() % 10000) / 10000.0f * (hi - lo); }
@@ -73,9 +71,6 @@ namespace {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Constructor / destructor
-// ---------------------------------------------------------------------------
 CampaignScreen::CampaignScreen()
     : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT))
     , m_animTime(0.0f)
@@ -252,27 +247,60 @@ void CampaignScreen::initMap() {
     m_thiefNodeIdx = 0;
 }
 
+void CampaignScreen::reloadSaveProgress() {
+    loadProgress();
+    m_cachedTooltipNode = -2;
+    buildPaths();
+}
+
 void CampaignScreen::loadProgress() {
+    bool unlockAll = GameSettings::get().unlockAllLevels;
+    for (int i = 0; i < m_nodeCount; ++i) {
+        m_nodes[i].bestStars   = 0;
+        m_nodes[i].isCompleted = false;
+        m_nodes[i].isUnlocked  = (i == 0) || unlockAll;
+    }
+
     SaveManager sm;
     GameSaveData data;
     AVLTree dummy;
-    if (sm.loadGame("vault_save.dat", data, dummy)) {
+    MaxHeap dummyHeap;
+    if (sm.loadGame("vault_save.txt", data, dummy, dummyHeap)) {
         for (int i = 0; i < m_nodeCount; ++i) {
             if (m_nodes[i].implemented) {
                 int slot = (m_nodes[i].levelId == 99) ? 16 : m_nodes[i].levelId;
                 if (slot >= 0 && slot < MAX_CAMPAIGN_LEVELS && data.stars[slot] > 0) {
                     m_nodes[i].bestStars = data.stars[slot];
                     m_nodes[i].isCompleted = true;
+                    m_nodes[i].isUnlocked = true;
                 }
             }
-            m_nodes[i].isUnlocked = true;
+            if (i < data.unlockedLevels) {
+                m_nodes[i].isUnlocked = true;
+            }
         }
     }
 
-    // Thief sits on first uncompleted implemented node
-    m_thiefNodeIdx = 0;
+    // Graph-based progressive unlocking: any completed node unlocks its outgoing connections
     for (int i = 0; i < m_nodeCount; ++i) {
-        if (m_nodes[i].implemented && !m_nodes[i].isCompleted) {
+        if (m_nodes[i].isCompleted) {
+            for (int c = 0; c < 2; ++c) {
+                int nextIdx = m_nodes[i].connectsTo[c];
+                if (nextIdx >= 0 && nextIdx < m_nodeCount) {
+                    m_nodes[nextIdx].isUnlocked = true;
+                }
+            }
+            // Completing 3.5 Boss (node 15) unlocks both Endless (16) AND 4.1 (17)
+            if (i == 15 && 17 < m_nodeCount) {
+                m_nodes[17].isUnlocked = true;
+            }
+        }
+    }
+
+    // Thief sits on first uncompleted campaign node (excluding Endless=99), or final Boss if all cleared
+    m_thiefNodeIdx = (m_nodeCount > 0) ? (m_nodeCount - 1) : 0;
+    for (int i = 0; i < m_nodeCount; ++i) {
+        if (m_nodes[i].implemented && m_nodes[i].levelId != 99 && !m_nodes[i].isCompleted) {
             m_thiefNodeIdx = i;
             break;
         }
@@ -280,20 +308,11 @@ void CampaignScreen::loadProgress() {
 }
 
 void CampaignScreen::recordLevelCompletion(int levelId, int stars, int score) {
-    for (int i = 0; i < m_nodeCount; ++i) {
-        if (m_nodes[i].implemented && m_nodes[i].levelId == levelId) {
-            m_nodes[i].isCompleted = true;
-            if (stars > m_nodes[i].bestStars) {
-                m_nodes[i].bestStars = stars;
-            }
-        }
-        m_nodes[i].isUnlocked = true;
-    }
-
     SaveManager sm;
     GameSaveData data;
     AVLTree dummy;
-    sm.loadGame("vault_save.dat", data, dummy);
+    MaxHeap dummyHeap;
+    sm.loadGame("vault_save.txt", data, dummy, dummyHeap);
 
     int slot = (levelId == 99) ? 16 : levelId;
     if (slot >= 0 && slot < MAX_CAMPAIGN_LEVELS) {
@@ -303,11 +322,41 @@ void CampaignScreen::recordLevelCompletion(int levelId, int stars, int score) {
     if (levelId == 99 && score > data.endlessBestScore) {
         data.endlessBestScore = score;
     }
-    sm.saveGame("vault_save.dat", data, dummy);
 
-    m_thiefNodeIdx = 0;
     for (int i = 0; i < m_nodeCount; ++i) {
-        if (m_nodes[i].implemented && !m_nodes[i].isCompleted) {
+        if (m_nodes[i].implemented && m_nodes[i].levelId == levelId) {
+            m_nodes[i].isCompleted = true;
+            m_nodes[i].isUnlocked = true;
+            if (stars > m_nodes[i].bestStars) {
+                m_nodes[i].bestStars = stars;
+            }
+            for (int c = 0; c < 2; ++c) {
+                int nextIdx = m_nodes[i].connectsTo[c];
+                if (nextIdx >= 0 && nextIdx < m_nodeCount) {
+                    m_nodes[nextIdx].isUnlocked = true;
+                }
+            }
+            if (i == 15 && 17 < m_nodeCount) {
+                m_nodes[17].isUnlocked = true;
+            }
+        }
+    }
+
+    int highestUnlocked = 1;
+    for (int i = 0; i < m_nodeCount; ++i) {
+        if (m_nodes[i].isUnlocked && (i + 1) > highestUnlocked) {
+            highestUnlocked = i + 1;
+        }
+    }
+    if (highestUnlocked > data.unlockedLevels) {
+        data.unlockedLevels = highestUnlocked;
+    }
+
+    sm.saveGame("vault_save.txt", data, dummy, dummyHeap);
+
+    m_thiefNodeIdx = (m_nodeCount > 0) ? (m_nodeCount - 1) : 0;
+    for (int i = 0; i < m_nodeCount; ++i) {
+        if (m_nodes[i].implemented && m_nodes[i].levelId != 99 && !m_nodes[i].isCompleted) {
             m_thiefNodeIdx = i;
             break;
         }
@@ -340,6 +389,7 @@ bool CampaignScreen::loadFont(const std::string& fontPath) {
     if (!m_fontLoaded) {
         const char* fallbacks[] = {
             "assets/Fonts/SuperShiny-0v0rG.ttf", "SuperShiny-0v0rG.ttf",
+            "../assets/Fonts/SuperShiny-0v0rG.ttf", "../../assets/Fonts/SuperShiny-0v0rG.ttf",
             "assets/font.ttf", "arial.ttf",
             "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"
         };
@@ -377,7 +427,7 @@ bool CampaignScreen::loadFont(const std::string& fontPath) {
     m_subtitleText->setFillColor(COL_LANTERN_GOLD);
     m_subtitleText->setLetterSpacing(2.2f);
 
-    m_instructionText = new sf::Text("Scroll or drag to explore map. Click a node to infiltrate. ESC to return.", smallFont, GameFonts::scaleFont(13));
+    m_instructionText = new sf::Text("Scroll/drag to explore. Click unlocked node to infiltrate. [U] Toggle Unlock All. ESC to return.", smallFont, GameFonts::scaleFont(13));
     m_instructionText->setFillColor(sf::Color(200, 210, 240, 200));
 
     m_backBtnText = new sf::Text("< MAIN MENU", smallFont, GameFonts::scaleFont(13));
@@ -447,15 +497,17 @@ bool CampaignScreen::loadFont(const std::string& fontPath) {
 }
 
 bool CampaignScreen::loadBackground(const std::string& texturePath) {
-    std::string candidates[6] = {
+    std::string candidates[8] = {
         texturePath,
         "assets/Backgrounds/" + texturePath,
+        "../assets/Backgrounds/" + texturePath,
+        "../../assets/Backgrounds/" + texturePath,
         "campaignmap.jpg",
         "assets/Backgrounds/campaignmap.jpg",
         "campaignmap_bg.jpeg",
         "assets/Backgrounds/campaignmap_bg.jpeg"
     };
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 8; ++i) {
         if (fileExists(candidates[i]) && m_bgTexture.loadFromFile(candidates[i])) {
             m_bgTexture.setSmooth(true);
             delete m_bgSprite;
@@ -632,6 +684,7 @@ void CampaignScreen::rebuildBackButton() {
 // ---------------------------------------------------------------------------
 void CampaignScreen::updateLayout(float winW, float winH) {
     m_windowSize = sf::Vector2f(winW, winH);
+    m_cachedTooltipNode = -2;
 
     // Fallback gradient behind campaignmap_bg.jpeg
     VaultBackdrop::buildVerticalGradient(m_bgGradVA, 0.0f, 0.0f, winW, winH);
@@ -870,7 +923,7 @@ void CampaignScreen::update(float dt) {
     float winH = m_windowSize.y;
     for (int i = 0; i < MAX_PARTICLES; ++i) {
         m_partY[i] += m_partSpeedY[i] * dt;
-        m_partX[i] += std::sin(m_animTime * m_partSwaySpeed[i] + (float)i) * 0.32f;
+        m_partX[i] += std::sin(m_animTime * m_partSwaySpeed[i] + (float)i) * 19.2f * dt;
         if (m_partY[i] < -10.0f) {
             m_partY[i] = winH + 5.0f;
             m_partX[i] = lcgF(0.0f, winW);
@@ -981,6 +1034,34 @@ void CampaignScreen::drawKeyIcon(sf::RenderWindow& window, float cx, float cy, f
     m_rectShape.setSize(sf::Vector2f(2.2f * scale, 3.2f * scale));
     m_rectShape.setPosition(cx + 7.6f * scale, cy + 0.6f * scale);
     window.draw(m_rectShape);
+}
+
+void CampaignScreen::drawPadlockIcon(sf::RenderWindow& window, float cx, float cy, float scale, sf::Color col) {
+    float shackleR = 4.6f * scale;
+    m_circleShape.setRadius(shackleR);
+    m_circleShape.setOrigin(shackleR, shackleR);
+    m_circleShape.setPosition(cx, cy - 3.6f * scale);
+    m_circleShape.setFillColor(sf::Color::Transparent);
+    m_circleShape.setOutlineColor(col);
+    m_circleShape.setOutlineThickness(2.2f * scale);
+    window.draw(m_circleShape);
+
+    float bw = 12.2f * scale;
+    float bh = 9.4f * scale;
+    m_rectShape.setSize(sf::Vector2f(bw, bh));
+    m_rectShape.setOrigin(bw * 0.5f, 0.0f);
+    m_rectShape.setPosition(cx, cy - 1.2f * scale);
+    m_rectShape.setFillColor(col);
+    m_rectShape.setOutlineThickness(0.0f);
+    window.draw(m_rectShape);
+
+    float khR = 1.6f * scale;
+    m_circleShape.setRadius(khR);
+    m_circleShape.setOrigin(khR, khR);
+    m_circleShape.setPosition(cx, cy + 2.6f * scale);
+    m_circleShape.setFillColor(sf::Color(18, 20, 38, 245));
+    m_circleShape.setOutlineThickness(0.0f);
+    window.draw(m_circleShape);
 }
 
 void CampaignScreen::drawSkullIcon(sf::RenderWindow& window, float cx, float cy, float scale) {
@@ -1164,7 +1245,11 @@ void CampaignScreen::drawNodes(sf::RenderWindow& window) {
 
         NodeTexKind texKind = NTEX_DEFAULT;
         sf::Color stateAccent = COL_AVL_EMERALD;
-        if (nd.implemented) {
+        if (!nd.isUnlocked) {
+            texKind     = NTEX_PLACEHOLDER;
+            stateAccent = sf::Color(120, 128, 152);
+        }
+        else if (nd.implemented) {
             if (nd.levelId == 99) {
                 texKind     = NTEX_ENDLESS;
                 stateAccent = COL_NEON_PINK;
@@ -1187,7 +1272,7 @@ void CampaignScreen::drawNodes(sf::RenderWindow& window) {
             stateAccent = actAccentColor(nd.act);
         }
 
-        sf::Uint8 outlineAlpha = hovered ? 255u : (nd.implemented ? 240u : 210u);
+        sf::Uint8 outlineAlpha = hovered ? 255u : (!nd.isUnlocked ? 160u : (nd.implemented ? 240u : 210u));
         sf::Color activeOutline(stateAccent.r, stateAccent.g, stateAccent.b, outlineAlpha);
 
         // 1. Soft black elliptical drop shadow ~6px below node
@@ -1256,7 +1341,7 @@ void CampaignScreen::drawNodes(sf::RenderWindow& window) {
         float discScale = (R * 2.0f) / 128.0f;
         m_nodeGradSprite.setScale(discScale, discScale);
         m_nodeGradSprite.setPosition(cx, cy);
-        m_nodeGradSprite.setColor(sf::Color::White);
+        m_nodeGradSprite.setColor(nd.isUnlocked ? sf::Color::White : sf::Color(150, 155, 175, 210));
         window.draw(m_nodeGradSprite);
 
         // 6. 2px outline ring in state accent colour
@@ -1281,6 +1366,9 @@ void CampaignScreen::drawNodes(sf::RenderWindow& window) {
         // 8. State icon inside node
         if (!nd.implemented) {
             drawQuestionIcon(window, cx, cy, scale, COL_TEXT_LAVENDER);
+        }
+        else if (!nd.isUnlocked) {
+            drawPadlockIcon(window, cx, cy, scale, sf::Color(180, 188, 212, 235));
         }
         else if (nd.levelId == 99) {
             drawInfinityIcon(window, cx, cy, scale, COL_TEXT_LIGHT);
@@ -1429,12 +1517,17 @@ void CampaignScreen::prepareTooltipCache(int nodeIdx) {
     }
 
     if (m_tooltipClickText) {
-        m_tooltipClickText->setString(nd.implemented ? "CLICK TO INFILTRATE" : "CLICK TO INSPECT WING");
+        if (!nd.isUnlocked) {
+            m_tooltipClickText->setString("LOCKED - CLEAR PREVIOUS VAULT (OR PRESS [U])");
+        } else {
+            m_tooltipClickText->setString(nd.implemented ? "CLICK TO INFILTRATE" : "CLICK TO INSPECT WING");
+        }
     }
 
     float panW = 300.0f;
     if (m_tooltipTitle) panW = numMax(panW, m_tooltipTitle->getLocalBounds().width + 36.0f);
     if (m_tooltipSub)   panW = numMax(panW, GameFonts::measureGartuxText(actStr, GameFonts::scaleFont(12u), sf::Text::Regular, m_font).x + 36.0f);
+    if (m_tooltipClickText) panW = numMax(panW, GameFonts::measureGartuxText(m_tooltipClickText->getString().toAnsiString(), GameFonts::scaleFont(12u), sf::Text::Bold, m_font).x + 36.0f);
     if (!objStr.empty() && m_tooltipObjective) {
         panW = numMax(panW, GameFonts::measureGartuxText(m_tooltipObjective->getString().toAnsiString(), GameFonts::scaleFont(11u), sf::Text::Regular, m_font).x + 36.0f);
     }
@@ -1513,9 +1606,9 @@ void CampaignScreen::drawTooltip(sf::RenderWindow& window, int nodeIdx, sf::Vect
     if (m_tooltipClickText) {
         float pulse = (std::sin(m_animTime * 3.0f) + 1.0f) * 0.5f;
         sf::Uint8 ca = static_cast<sf::Uint8>(180.0f + 65.0f * pulse);
-        sf::Color baseClick = nd.implemented
-            ? sf::Color(75, 225, 135, ca)
-            : sf::Color(245, 200, 90, ca);
+        sf::Color baseClick = !nd.isUnlocked
+            ? sf::Color(245, 110, 120, ca)
+            : (nd.implemented ? sf::Color(75, 225, 135, ca) : sf::Color(245, 200, 90, ca));
         GameFonts::drawGartuxText(window, m_tooltipClickText->getString().toAnsiString(),
             panX + 16.0f, curY + 2.0f, GameFonts::scaleFont(12u),
             baseClick, sf::Text::Bold, m_font, false, false);
@@ -1523,24 +1616,23 @@ void CampaignScreen::drawTooltip(sf::RenderWindow& window, int nodeIdx, sf::Vect
 }
 
 // ---------------------------------------------------------------------------
-// handleEvent — SFML 2 API (frozen click wiring preserved intact)
+// handleEvent — SFML 2 API
 // ---------------------------------------------------------------------------
 void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& window) {
-    if (event.type == sf::Event::MouseMoved) {
-        float sx = (float)event.mouseMove.x;
-        float sy = (float)event.mouseMove.y;
-        m_mouseScreenPos = sf::Vector2f(sx, sy);
+    auto updateHoverAtPixel = [&](int px, int py) {
+        sf::Vector2f defPos = window.mapPixelToCoords(sf::Vector2i(px, py), window.getDefaultView());
+        m_mouseScreenPos = defPos;
 
         bool nowBackHovered = UIProcedural::isPointInPill(
-            sx, sy, m_backBtnX, m_backBtnY, m_backBtnW, m_backBtnH, m_backBtnH * 0.5f);
+            defPos.x, defPos.y, m_backBtnX, m_backBtnY, m_backBtnW, m_backBtnH, m_backBtnH * 0.5f);
         if (nowBackHovered != m_backBtnHovered) {
             m_backBtnHovered = nowBackHovered;
             rebuildBackButton();
         }
 
-        sf::Vector2f wc = window.mapPixelToCoords(sf::Vector2i(event.mouseMove.x, event.mouseMove.y), m_mapView);
+        sf::Vector2f wc = window.mapPixelToCoords(sf::Vector2i(px, py), m_mapView);
         m_hoveredNode = -1;
-        if (sy >= 98.0f) {
+        if (defPos.y >= 98.0f) {
             for (int i = 0; i < m_nodeCount; ++i) {
                 float dx = wc.x - (float)m_nodes[i].x;
                 float dy = wc.y - (float)m_nodes[i].y;
@@ -1551,6 +1643,10 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
                 }
             }
         }
+    };
+
+    if (event.type == sf::Event::MouseMoved) {
+        updateHoverAtPixel(event.mouseMove.x, event.mouseMove.y);
 
         if (m_isDragging) {
             int dx = event.mouseMove.x - m_dragStart.x;
@@ -1562,11 +1658,13 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
                 float newCY = numClampF(m_viewCenterAtDragStart.y - (float)dy * worldScaleY, halfH, MAP_HEIGHT - halfH);
                 float newCX = m_viewCenterAtDragStart.x;
                 m_mapView.setCenter(newCX, newCY);
+                updateHoverAtPixel(event.mouseMove.x, event.mouseMove.y);
             }
         }
     }
     else if (event.type == sf::Event::MouseButtonPressed) {
         if (event.mouseButton.button == sf::Mouse::Left) {
+            updateHoverAtPixel(event.mouseButton.x, event.mouseButton.y);
             m_isDragging = true;
             m_dragStart = sf::Vector2i(event.mouseButton.x, event.mouseButton.y);
             m_viewCenterAtDragStart = m_mapView.getCenter();
@@ -1575,10 +1673,10 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
     }
     else if (event.type == sf::Event::MouseButtonReleased) {
         if (event.mouseButton.button == sf::Mouse::Left) {
-            float sx = (float)event.mouseButton.x;
-            float sy = (float)event.mouseButton.y;
+            updateHoverAtPixel(event.mouseButton.x, event.mouseButton.y);
             bool onBackBtn = UIProcedural::isPointInPill(
-                sx, sy, m_backBtnX, m_backBtnY, m_backBtnW, m_backBtnH, m_backBtnH * 0.5f);
+                m_mouseScreenPos.x, m_mouseScreenPos.y,
+                m_backBtnX, m_backBtnY, m_backBtnW, m_backBtnH, m_backBtnH * 0.5f);
 
             if (!m_dragMoved) {
                 if (onBackBtn) {
@@ -1589,7 +1687,11 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
                 else if (m_hoveredNode >= 0 && m_hoveredNode < m_nodeCount) {
                     m_selectedNodeIdx = m_hoveredNode;
                     const MapNode& nd = m_nodes[m_hoveredNode];
-                    if (nd.implemented) {
+                    if (!nd.isUnlocked) {
+                        cout << "[CampaignScreen] Node " << nd.id << " (" << nd.label
+                             << ") is locked. Complete previous level or press [U] to unlock all." << endl;
+                    }
+                    else if (nd.implemented) {
                         m_selectedLevel = nd.levelId;
                         cout << "[CampaignScreen] Starting Act " << nd.act
                              << " levelId=" << nd.levelId << " (" << nd.label << ")" << endl;
@@ -1616,12 +1718,20 @@ void CampaignScreen::handleEvent(const sf::Event& event, const sf::RenderWindow&
         sf::Vector2f c = m_mapView.getCenter();
         float newCY = numClampF(c.y - event.mouseWheelScroll.delta * 60.0f, halfH, MAP_HEIGHT - halfH);
         m_mapView.setCenter(c.x, newCY);
+        updateHoverAtPixel(event.mouseWheelScroll.x, event.mouseWheelScroll.y);
     }
     else if (event.type == sf::Event::KeyPressed) {
         if (event.key.code == sf::Keyboard::Escape) {
             m_returnToMenu = true;
             m_nextScreen = ScreenID::MAIN_MENU;
             cout << "[CampaignScreen] Escape pressed." << endl;
+        }
+        else if (event.key.code == sf::Keyboard::U) {
+            GameSettings::get().unlockAllLevels = !GameSettings::get().unlockAllLevels;
+            GameSettings::get().save();
+            reloadSaveProgress();
+            cout << "[CampaignScreen] Unlock All Levels toggled: "
+                 << (GameSettings::get().unlockAllLevels ? "ON" : "OFF") << endl;
         }
     }
 }

@@ -8,9 +8,6 @@
 
 using namespace std;
 
-// ---------------------------------------------------------------------------
-// Anonymous-namespace helpers
-// ---------------------------------------------------------------------------
 namespace {
 
     inline float numMin(float a, float b) { return (a < b) ? a : b; }
@@ -122,11 +119,8 @@ namespace {
         shape.setOrigin(lb.left + lb.width * 0.5f, lb.top + lb.height * 0.5f);
     }
 
-} // anonymous namespace
+} 
 
-// ---------------------------------------------------------------------------
-// Constructor / Destructor
-// ---------------------------------------------------------------------------
 ResultScreen::ResultScreen()
     : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT)),
       m_bgSprite(nullptr), m_hasBgTexture(false),
@@ -190,9 +184,6 @@ void ResultScreen::setGameplayScreen(GameplayScreen* gpScreen) {
     m_gameplayScreen = gpScreen;
 }
 
-// ---------------------------------------------------------------------------
-// setResult
-// ---------------------------------------------------------------------------
 void ResultScreen::setResult(int score, int steps, int optimal, int stars, const char* levelName,
                              int penalties, bool isWin, int currentLevelId, int nextLevelId,
                              bool isEndless, GameplayScreen* sourceGameplay,
@@ -225,20 +216,22 @@ void ResultScreen::configureButtons() {
     }
 
     if (m_isEndless) {
-        // ENDLESS is the last level of Act 3: no [Next Level], only [Back to Map]
-        m_activeBtnCount = 1;
-        m_btnActions[0]  = BTN_BACK_TO_MAP;
+        m_activeBtnCount = 2;
+        m_btnActions[0]  = BTN_RETRY;
+        m_btnActions[1]  = BTN_BACK_TO_MAP;
     } else if (m_isWin) {
         if (m_nextLevelId != -1) {
-            m_activeBtnCount = 2;
+            m_activeBtnCount = 3;
             m_btnActions[0]  = BTN_NEXT_LEVEL;
-            m_btnActions[1]  = BTN_BACK_TO_MAP;
+            m_btnActions[1]  = BTN_RETRY;
+            m_btnActions[2]  = BTN_BACK_TO_MAP;
         } else {
-            m_activeBtnCount = 1;
-            m_btnActions[0]  = BTN_BACK_TO_MAP;
+            m_activeBtnCount = 2;
+            m_btnActions[0]  = BTN_RETRY;
+            m_btnActions[1]  = BTN_BACK_TO_MAP;
         }
     } else {
-        // Level failed: [Retry] + [Back to Map] (no [Next Level])
+        // Level failed
         m_activeBtnCount = 2;
         m_btnActions[0]  = BTN_RETRY;
         m_btnActions[1]  = BTN_BACK_TO_MAP;
@@ -264,6 +257,8 @@ void ResultScreen::configureButtons() {
 }
 
 void ResultScreen::activateButtonAction(int action) {
+    if (m_nextScreen != ScreenID::NONE) return;
+
     if (action == BTN_NEXT_LEVEL) {
         if (m_nextLevelId != -1) {
             GameplayScreen* targetGp = (m_gameplayScreen != nullptr) ? m_gameplayScreen : m_sourceGameplayScreen;
@@ -271,7 +266,7 @@ void ResultScreen::activateButtonAction(int action) {
             if (targetGp != nullptr) {
                 targetGp->startCampaignLevel(m_nextLevelId);
             }
-            m_nextScreen = ScreenID::GAMEPLAY;
+            m_nextScreen = (m_nextLevelId == 99) ? ScreenID::ENDLESS : ScreenID::GAMEPLAY;
         }
     } else if (action == BTN_RETRY) {
         GameplayScreen* targetGp = (m_sourceGameplayScreen != nullptr) ? m_sourceGameplayScreen : m_gameplayScreen;
@@ -279,7 +274,7 @@ void ResultScreen::activateButtonAction(int action) {
         if (targetGp != nullptr) {
             targetGp->startCampaignLevel(m_currentLevelId);
         }
-        m_nextScreen = (m_sourceGameplayScreen != nullptr && m_sourceGameplayScreen != m_gameplayScreen)
+        m_nextScreen = (m_isEndless || (m_sourceGameplayScreen != nullptr && m_sourceGameplayScreen != m_gameplayScreen))
             ? ScreenID::ENDLESS
             : ScreenID::GAMEPLAY;
     } else if (action == BTN_BACK_TO_MAP) {
@@ -294,9 +289,6 @@ void ResultScreen::activateButtonAction(int action) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// destroyTexts
-// ---------------------------------------------------------------------------
 void ResultScreen::destroyTexts() {
     delete m_levelNameText;    m_levelNameText    = nullptr;
     delete m_titleShadowText;  m_titleShadowText  = nullptr;
@@ -311,9 +303,6 @@ void ResultScreen::destroyTexts() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// loadFont
-// ---------------------------------------------------------------------------
 bool ResultScreen::loadFont(const std::string& fontPath) {
     if (!fontPath.empty() && fileExists(fontPath) && m_font.loadFromFile(fontPath)) {
         m_fontLoaded = true;
@@ -322,6 +311,8 @@ bool ResultScreen::loadFont(const std::string& fontPath) {
         const char* fallbacks[] = {
             "assets/Fonts/SuperShiny-0v0rG.ttf",
             "SuperShiny-0v0rG.ttf",
+            "../assets/Fonts/SuperShiny-0v0rG.ttf",
+            "../../assets/Fonts/SuperShiny-0v0rG.ttf",
             "assets/font.ttf",
             "arial.ttf",
             "C:/Windows/Fonts/segoeui.ttf",
@@ -385,9 +376,6 @@ bool ResultScreen::loadFont(const std::string& fontPath) {
     return true;
 }
 
-// ---------------------------------------------------------------------------
-// loadBackground / loadFailBackground
-// ---------------------------------------------------------------------------
 bool ResultScreen::loadBackground(const std::string& texturePath) {
     std::string candidates[4] = {
         texturePath,
@@ -441,9 +429,6 @@ bool ResultScreen::loadFailBackground(const std::string& texturePath) {
     return false;
 }
 
-// ---------------------------------------------------------------------------
-// updateStatsTexts  — format stats and re-centre them in the card
-// ---------------------------------------------------------------------------
 void ResultScreen::updateStatsTexts() {
     if (!m_fontLoaded) return;
 
@@ -521,9 +506,6 @@ void ResultScreen::updateStatsTexts() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// updateLayout
-// ---------------------------------------------------------------------------
 void ResultScreen::updateLayout(float windowWidth, float windowHeight) {
     m_windowSize = sf::Vector2f(windowWidth, windowHeight);
 
@@ -583,14 +565,14 @@ void ResultScreen::updateLayout(float windowWidth, float windowHeight) {
     m_divider.setOrigin(m_divider.getSize().x * 0.5f, 0.0f);
     m_divider.setPosition(m_cardX + m_cardW * 0.5f, m_cardY + 345.0f);
 
-    // --- Buttons (1 or 2 centred horizontally) ---
-    m_btnW = 240.0f;
-    m_btnH = 62.0f;
-    const float btnGap = 28.0f;
+    // --- Buttons (1, 2 or 3 centred horizontally) ---
     int cnt = (m_activeBtnCount > 0 && m_activeBtnCount <= 3) ? m_activeBtnCount : 1;
+    m_btnW = (cnt == 3) ? 216.0f : 240.0f;
+    m_btnH = 62.0f;
+    const float btnGap = (cnt == 3) ? 20.0f : 28.0f;
     const float rowW   = m_btnW * static_cast<float>(cnt) + btnGap * static_cast<float>(cnt - 1);
     const float startX = (windowWidth - rowW) * 0.5f;
-    m_btnY = m_cardY + m_cardH - 102.0f;
+    m_btnY = m_cardY + m_cardH - 96.0f;
 
     for (int i = 0; i < cnt; ++i) {
         m_btnX[i] = startX + static_cast<float>(i) * (m_btnW + btnGap);
@@ -650,9 +632,6 @@ void ResultScreen::updateLayout(float windowWidth, float windowHeight) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// updateButtonVisuals
-// ---------------------------------------------------------------------------
 void ResultScreen::updateButtonVisuals(int i) {
     if (i < 0 || i >= m_activeBtnCount) return;
 
@@ -675,9 +654,6 @@ void ResultScreen::updateButtonVisuals(int i) {
         normalL, normalR, hoverL, hoverR);
 }
 
-// ---------------------------------------------------------------------------
-// update
-// ---------------------------------------------------------------------------
 void ResultScreen::update(float dt) {
     m_starAnimTimer += dt;
 
@@ -720,9 +696,6 @@ void ResultScreen::update(float dt) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// handleEvent
-// ---------------------------------------------------------------------------
 void ResultScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& window) {
     const float btnRadius = m_btnH * 0.5f;
 
@@ -760,9 +733,7 @@ void ResultScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& w
     else if (event.type == sf::Event::KeyPressed) {
         switch (event.key.code) {
             case sf::Keyboard::R:
-                if (!m_isWin && !m_isEndless) {
-                    activateButtonAction(BTN_RETRY);
-                }
+                activateButtonAction(BTN_RETRY);
                 break;
             case sf::Keyboard::N:
                 if (m_isWin && !m_isEndless && m_nextLevelId != -1) {
@@ -784,9 +755,6 @@ void ResultScreen::handleEvent(const sf::Event& event, const sf::RenderWindow& w
     }
 }
 
-// ---------------------------------------------------------------------------
-// draw
-// ---------------------------------------------------------------------------
 void ResultScreen::draw(sf::RenderWindow& window) {
     // Resize check
     sf::Vector2u curSize = window.getSize();
@@ -898,9 +866,6 @@ void ResultScreen::draw(sf::RenderWindow& window) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// getNextScreen / resetNextScreen / onEnter
-// ---------------------------------------------------------------------------
 int ResultScreen::getNextScreen() const {
     return m_nextScreen;
 }

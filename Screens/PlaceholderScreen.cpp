@@ -1,7 +1,9 @@
 #include "PlaceholderScreen.h"
 #include "StartupScreen.h"
 #include "ScoreSystem.h"
+#include "SaveManager.h"
 #include "GameFonts.h"
+#include "GameSettings.h"
 #include <iostream>
 #include <fstream>
 #include <cmath>
@@ -56,6 +58,8 @@ PlaceholderScreen::PlaceholderScreen(const std::string& title)
     , m_btnHovered(false)
     , m_btnPressed(false)
     , m_nextScreen(ScreenID::NONE)
+    , m_returnScreenId(ScreenID::MAIN_MENU)
+    , m_settingsStatus("")
     , m_titleText(nullptr), m_comingText(nullptr), m_bodyText(nullptr), m_btnText(nullptr)
     , m_notImplementedMode(false)
     , m_pendingActId(1)
@@ -139,6 +143,7 @@ bool PlaceholderScreen::loadFont(const std::string& fontPath) {
     if (!m_fontLoaded) {
         const char* fallbacks[] = {
             "assets/Fonts/SuperShiny-0v0rG.ttf", "SuperShiny-0v0rG.ttf",
+            "../assets/Fonts/SuperShiny-0v0rG.ttf", "../../assets/Fonts/SuperShiny-0v0rG.ttf",
             "assets/font.ttf", "arial.ttf",
             "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"
         };
@@ -197,13 +202,15 @@ bool PlaceholderScreen::loadFont(const std::string& fontPath) {
 }
 
 bool PlaceholderScreen::loadBackground(const std::string& texturePath) {
-    std::string candidates[3] = {
+    std::string candidates[5] = {
         texturePath,
         "assets/Backgrounds/" + texturePath,
+        "../assets/Backgrounds/" + texturePath,
+        "../../assets/Backgrounds/" + texturePath,
         "assets/images/" + texturePath
     };
 
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 5; ++i) {
         if (phFileExists(candidates[i]) && m_bgTexture.loadFromFile(candidates[i])) {
             m_bgTexture.setSmooth(true);
             delete m_bgSprite;
@@ -336,8 +343,17 @@ void PlaceholderScreen::setNotImplemented(int actId, const std::string& label) {
     m_pendingLabel = label;
 }
 
+void PlaceholderScreen::setReturnScreen(int screenId) {
+    m_returnScreenId = screenId;
+}
+
 void PlaceholderScreen::goBack() {
-    m_nextScreen = m_notImplementedMode ? ScreenID::CAMPAIGN_MAP : ScreenID::MAIN_MENU;
+    if (m_notImplementedMode) {
+        m_nextScreen = ScreenID::CAMPAIGN_MAP;
+    } else {
+        m_nextScreen = m_returnScreenId;
+        m_returnScreenId = ScreenID::MAIN_MENU;
+    }
 }
 
 void PlaceholderScreen::update(float dt) {
@@ -435,16 +451,20 @@ void PlaceholderScreen::handleEvent(const sf::Event& event, const sf::RenderWind
             if (isLeaderboardMode()) {
                 float clipX, clipY, clipW, clipH;
                 getLeaderboardViewport(clipX, clipY, clipW, clipH);
-                float trackX = clipX + clipW + 8.0f;
-                if (mp.x >= trackX - 8.0f && mp.x <= trackX + 18.0f &&
+                float maxScroll = getLeaderboardMaxScroll();
+                float trackX = clipX + clipW + 10.0f;
+                if (maxScroll > 1.0f &&
+                    mp.x >= trackX - 8.0f && mp.x <= trackX + 18.0f &&
                     mp.y >= clipY && mp.y <= clipY + clipH) {
                     m_lbDraggingBar = true;
-                    float maxScroll = getLeaderboardMaxScroll();
                     float ratio = phClamp((mp.y - clipY) / phMax(1.0f, clipH), 0.0f, 1.0f);
                     m_lbTargetScrollY = ratio * maxScroll;
                     m_lbManualCooldown = 4.5f;
                     return;
                 }
+            }
+            if (isSettingsMode() && handleSettingsClick(mp.x, mp.y)) {
+                return;
             }
             m_btnPressed = (mp.x >= m_btnX && mp.x <= m_btnX + m_btnW &&
                             mp.y >= m_btnY && mp.y <= m_btnY + m_btnH);
@@ -515,7 +535,7 @@ void PlaceholderScreen::onEnter() {
 
     if (isLeaderboardMode()) {
         ScoreSystem sc;
-        sc.loadLeaderboard("leaderboard.dat");
+        sc.loadLeaderboard("leaderboard.txt");
         int cnt = sc.getLeaderboardCount();
         if (cnt > MAX_LEADERBOARD_ENTRIES) cnt = MAX_LEADERBOARD_ENTRIES;
         m_lbCount = cnt;
@@ -534,7 +554,173 @@ void PlaceholderScreen::onEnter() {
     }
 }
 
+bool PlaceholderScreen::handleSettingsClick(float mx, float my) {
+    GameSettings& gs = GameSettings::get();
+    const float padX = 44.0f;
+    const float contentX = m_panelX + padX;
+    const float contentW = m_panelW - padX * 2.0f;
+    const float rowH = 54.0f;
+    const float rowGap = 8.0f;
+    const float rightEdge = contentX + contentW - 16.0f;
+    const float pillH = 32.0f;
+
+    auto hitRect = [&](float x, float y, float w, float h) -> bool {
+        return (mx >= x && mx <= x + w && my >= y && my <= y + h);
+    };
+
+    float y = m_panelY + 124.0f + 24.0f;
+    // Row 1: Master Music
+    {
+        float py = y + (rowH - pillH) * 0.5f;
+        float offW = 64.0f, onW = 64.0f, stepW = 34.0f, barW = 110.0f;
+        float xOff = rightEdge - offW;
+        float xOn = xOff - 8.0f - onW;
+        float xPlus = xOn - 16.0f - stepW;
+        float xBar = xPlus - 8.0f - barW;
+        float xMinus = xBar - 8.0f - stepW;
+
+        if (hitRect(xMinus, py, stepW, pillH)) {
+            gs.musicVolume -= 10;
+            gs.save();
+            m_settingsStatus = "Music Volume: " + std::to_string(gs.musicVolume) + "%";
+            return true;
+        }
+        if (hitRect(xBar, py, barW, pillH)) {
+            float ratio = phClamp((mx - xBar) / barW, 0.0f, 1.0f);
+            gs.musicVolume = static_cast<int>(ratio * 100.0f + 0.5f);
+            gs.save();
+            m_settingsStatus = "Music Volume: " + std::to_string(gs.musicVolume) + "%";
+            return true;
+        }
+        if (hitRect(xPlus, py, stepW, pillH)) {
+            gs.musicVolume += 10;
+            gs.save();
+            m_settingsStatus = "Music Volume: " + std::to_string(gs.musicVolume) + "%";
+            return true;
+        }
+        if (hitRect(xOn, py, onW, pillH)) {
+            gs.musicEnabled = true;
+            gs.save();
+            m_settingsStatus = "Master Music: ON";
+            return true;
+        }
+        if (hitRect(xOff, py, offW, pillH)) {
+            gs.musicEnabled = false;
+            gs.save();
+            m_settingsStatus = "Master Music: OFF";
+            return true;
+        }
+    }
+    y += rowH + rowGap;
+
+    // Row 2: Sound Effects
+    {
+        float py = y + (rowH - pillH) * 0.5f;
+        float pillW = 64.0f;
+        if (hitRect(rightEdge - pillW * 2.0f - 8.0f, py, pillW, pillH)) {
+            gs.sfxEnabled = true;
+            gs.save();
+            m_settingsStatus = "Sound Effects: ON";
+            return true;
+        }
+        if (hitRect(rightEdge - pillW, py, pillW, pillH)) {
+            gs.sfxEnabled = false;
+            gs.save();
+            m_settingsStatus = "Sound Effects: OFF";
+            return true;
+        }
+    }
+    y += rowH + 16.0f + 24.0f;
+
+    // Row 3: Default Animation Speed
+    {
+        float py = y + (rowH - pillH) * 0.5f;
+        const float speedVals[4] = { 0.5f, 1.0f, 2.0f, 3.0f };
+        const char* speedLbls[4] = { "0.5x", "1.0x", "2.0x", "3.0x" };
+        const float pillW = 62.0f;
+        const float gap = 8.0f;
+        float startX = rightEdge - (pillW * 4.0f + gap * 3.0f);
+        for (int i = 0; i < 4; ++i) {
+            if (hitRect(startX + i * (pillW + gap), py, pillW, pillH)) {
+                gs.defaultAnimSpeed = speedVals[i];
+                gs.save();
+                m_settingsStatus = std::string("Default Animation Speed: ") + speedLbls[i];
+                return true;
+            }
+        }
+    }
+    y += rowH + rowGap;
+
+    // Row 4: Colorblind Badges
+    {
+        float py = y + (rowH - pillH) * 0.5f;
+        float pillW = 64.0f;
+        if (hitRect(rightEdge - pillW * 2.0f - 8.0f, py, pillW, pillH)) {
+            gs.colorblindBadges = true;
+            gs.save();
+            m_settingsStatus = "Colorblind Badges: ON";
+            return true;
+        }
+        if (hitRect(rightEdge - pillW, py, pillW, pillH)) {
+            gs.colorblindBadges = false;
+            gs.save();
+            m_settingsStatus = "Colorblind Badges: OFF";
+            return true;
+        }
+    }
+    y += rowH + rowGap;
+
+    // Row 5: Node Hover Tooltips
+    {
+        float py = y + (rowH - pillH) * 0.5f;
+        float pillW = 64.0f;
+        if (hitRect(rightEdge - pillW * 2.0f - 8.0f, py, pillW, pillH)) {
+            gs.showTooltips = true;
+            gs.save();
+            m_settingsStatus = "Node Hover Tooltips: ON";
+            return true;
+        }
+        if (hitRect(rightEdge - pillW, py, pillW, pillH)) {
+            gs.showTooltips = false;
+            gs.save();
+            m_settingsStatus = "Node Hover Tooltips: OFF";
+            return true;
+        }
+    }
+    y += rowH + 16.0f + 24.0f;
+
+    // Row 6: Unlock All Levels & Reset Save Data
+    {
+        float py = y + (rowH - pillH) * 0.5f;
+        float resetW = 196.0f;
+        float unlockW = 152.0f;
+        float xReset = rightEdge - resetW;
+        float xUnlock = xReset - 12.0f - unlockW;
+        if (hitRect(xUnlock, py, unlockW, pillH)) {
+            gs.unlockAllLevels = !gs.unlockAllLevels;
+            gs.saveResetPending = true;
+            gs.save();
+            m_settingsStatus = std::string("Unlock All Levels: ") + (gs.unlockAllLevels ? "ON" : "OFF");
+            return true;
+        }
+        if (hitRect(xReset, py, resetW, pillH)) {
+            SaveManager sm;
+            GameSaveData freshData;
+            AVLTree emptyTree;
+            MaxHeap emptyHeap;
+            sm.saveGame("vault_save.txt", freshData, emptyTree, emptyHeap);
+            gs.unlockAllLevels = false;
+            gs.saveResetPending = true;
+            gs.save();
+            m_settingsStatus = "Save data reset to default!";
+            return true;
+        }
+    }
+    return false;
+}
+
 void PlaceholderScreen::drawSettingsContent(sf::RenderWindow& window) {
+    const GameSettings& gs = GameSettings::get();
     const sf::Font* subPtr = GameFonts::manlineSlabsFont();
     const sf::Font& subFont = (subPtr != nullptr) ? *subPtr : m_font;
 
@@ -575,9 +761,9 @@ void PlaceholderScreen::drawSettingsContent(sf::RenderWindow& window) {
             sf::Text::Regular, m_font, false, false);
     };
 
-    // Visual-only dummy button (clicking does nothing)
-    auto drawDummyPill = [&](float x, float y, float w, float h, const char* label,
-                             bool active, bool danger = false) {
+    // Interactive setting pill button
+    auto drawSettingPill = [&](float x, float y, float w, float h, const char* label,
+                               bool active, bool danger = false) {
         bool hovered = (m_mousePos.x >= x && m_mousePos.x <= x + w &&
                         m_mousePos.y >= y && m_mousePos.y <= y + h);
         sf::Color fillL, fillR, outCol, txtCol;
@@ -617,7 +803,7 @@ void PlaceholderScreen::drawSettingsContent(sf::RenderWindow& window) {
     drawSectionHeading("AUDIO", y);
     y += 24.0f;
 
-    // Row 1: Master Music (volume bar + dummy - / + and ON / OFF pills)
+    // Row 1: Master Music (volume bar + - / + and ON / OFF pills)
     drawRowCard(y, "Master Music", "Background vault synth soundtrack");
     {
         float py = y + (rowH - pillH) * 0.5f;
@@ -628,9 +814,8 @@ void PlaceholderScreen::drawSettingsContent(sf::RenderWindow& window) {
         float xBar = xPlus - 8.0f - barW;
         float xMinus = xBar - 8.0f - stepW;
 
-        drawDummyPill(xMinus, py, stepW, pillH, "-", false);
+        drawSettingPill(xMinus, py, stepW, pillH, "-", false);
 
-        // Decorative volume bar track + fill (70%)
         float barH = 10.0f;
         float barY = y + (rowH - barH) * 0.5f;
         sf::RectangleShape track(sf::Vector2f(barW, barH));
@@ -640,14 +825,15 @@ void PlaceholderScreen::drawSettingsContent(sf::RenderWindow& window) {
         track.setOutlineColor(sf::Color(120, 126, 172, 130));
         window.draw(track);
 
-        sf::RectangleShape fill(sf::Vector2f(barW * 0.70f, barH));
+        float volRatio = phClamp(static_cast<float>(gs.musicVolume) / 100.0f, 0.0f, 1.0f);
+        sf::RectangleShape fill(sf::Vector2f(barW * volRatio, barH));
         fill.setPosition(xBar, barY);
-        fill.setFillColor(sf::Color(245, 200, 90, 225));
+        fill.setFillColor(gs.musicEnabled ? sf::Color(245, 200, 90, 225) : sf::Color(110, 118, 145, 180));
         window.draw(fill);
 
-        drawDummyPill(xPlus, py, stepW, pillH, "+", false);
-        drawDummyPill(xOn, py, onW, pillH, "ON", true);
-        drawDummyPill(xOff, py, offW, pillH, "OFF", false);
+        drawSettingPill(xPlus, py, stepW, pillH, "+", false);
+        drawSettingPill(xOn, py, onW, pillH, "ON", gs.musicEnabled);
+        drawSettingPill(xOff, py, offW, pillH, "OFF", !gs.musicEnabled);
     }
     y += rowH + rowGap;
 
@@ -656,8 +842,8 @@ void PlaceholderScreen::drawSettingsContent(sf::RenderWindow& window) {
     {
         float py = y + (rowH - pillH) * 0.5f;
         float pillW = 64.0f;
-        drawDummyPill(rightEdge - pillW, py, pillW, pillH, "OFF", false);
-        drawDummyPill(rightEdge - pillW * 2.0f - 8.0f, py, pillW, pillH, "ON", true);
+        drawSettingPill(rightEdge - pillW, py, pillW, pillH, "OFF", !gs.sfxEnabled);
+        drawSettingPill(rightEdge - pillW * 2.0f - 8.0f, py, pillW, pillH, "ON", gs.sfxEnabled);
     }
     y += rowH + 16.0f;
 
@@ -670,11 +856,13 @@ void PlaceholderScreen::drawSettingsContent(sf::RenderWindow& window) {
     {
         float py = y + (rowH - pillH) * 0.5f;
         const char* speeds[4] = { "0.5x", "1.0x", "2.0x", "3.0x" };
+        const float speedVals[4] = { 0.5f, 1.0f, 2.0f, 3.0f };
         const float pillW = 62.0f;
         const float gap = 8.0f;
         float startX = rightEdge - (pillW * 4.0f + gap * 3.0f);
         for (int i = 0; i < 4; ++i) {
-            drawDummyPill(startX + i * (pillW + gap), py, pillW, pillH, speeds[i], i == 1);
+            bool isSel = (phAbs(gs.defaultAnimSpeed - speedVals[i]) < 0.15f);
+            drawSettingPill(startX + i * (pillW + gap), py, pillW, pillH, speeds[i], isSel);
         }
     }
     y += rowH + rowGap;
@@ -684,8 +872,8 @@ void PlaceholderScreen::drawSettingsContent(sf::RenderWindow& window) {
     {
         float py = y + (rowH - pillH) * 0.5f;
         float pillW = 64.0f;
-        drawDummyPill(rightEdge - pillW, py, pillW, pillH, "OFF", false);
-        drawDummyPill(rightEdge - pillW * 2.0f - 8.0f, py, pillW, pillH, "ON", true);
+        drawSettingPill(rightEdge - pillW, py, pillW, pillH, "OFF", !gs.colorblindBadges);
+        drawSettingPill(rightEdge - pillW * 2.0f - 8.0f, py, pillW, pillH, "ON", gs.colorblindBadges);
     }
     y += rowH + rowGap;
 
@@ -694,8 +882,8 @@ void PlaceholderScreen::drawSettingsContent(sf::RenderWindow& window) {
     {
         float py = y + (rowH - pillH) * 0.5f;
         float pillW = 64.0f;
-        drawDummyPill(rightEdge - pillW, py, pillW, pillH, "OFF", false);
-        drawDummyPill(rightEdge - pillW * 2.0f - 8.0f, py, pillW, pillH, "ON", true);
+        drawSettingPill(rightEdge - pillW, py, pillW, pillH, "OFF", !gs.showTooltips);
+        drawSettingPill(rightEdge - pillW * 2.0f - 8.0f, py, pillW, pillH, "ON", gs.showTooltips);
     }
     y += rowH + 16.0f;
 
@@ -703,12 +891,24 @@ void PlaceholderScreen::drawSettingsContent(sf::RenderWindow& window) {
     drawSectionHeading("SAVE DATA", y);
     y += 24.0f;
 
-    // Row 6: Reset Save Data
-    drawRowCard(y, "Campaign & Endless Progress", "Clear stored vault stars and saved runs");
+    // Row 6: Unlock All & Reset Save Data
+    drawRowCard(y, "Campaign & Endless Progress", "Unlock all levels or clear stored vault stars");
     {
         float py = y + (rowH - pillH) * 0.5f;
-        float pillW = 196.0f;
-        drawDummyPill(rightEdge - pillW, py, pillW, pillH, "RESET SAVE DATA", false, true);
+        float resetW = 196.0f;
+        float unlockW = 152.0f;
+        float xReset = rightEdge - resetW;
+        float xUnlock = xReset - 12.0f - unlockW;
+        drawSettingPill(xUnlock, py, unlockW, pillH,
+            gs.unlockAllLevels ? "UNLOCK ALL: ON" : "UNLOCK ALL: OFF", gs.unlockAllLevels);
+        drawSettingPill(xReset, py, resetW, pillH, "RESET SAVE DATA", false, true);
+    }
+
+    if (!m_settingsStatus.empty()) {
+        GameFonts::drawGartuxText(window, m_settingsStatus,
+            m_panelX + m_panelW * 0.5f, m_btnY - 18.0f,
+            GameFonts::scaleFont(12u), sf::Color(255, 224, 110, 235),
+            sf::Text::Bold, m_font, true, true);
     }
 }
 
@@ -935,20 +1135,23 @@ void PlaceholderScreen::drawLeaderboardContent(sf::RenderWindow& window) {
         med.setOutlineColor(scaleA(badgeOut));
         window.draw(med);
 
-        // Vector mini gold crown perched atop #1 medallion
+        // Vector mini gold crown perched atop #1 medallion (triangulated for concave points)
         if (i == 0 && filled) {
             float crY = medCY - medR - 1.0f;
-            sf::ConvexShape crown(7);
-            crown.setPoint(0, sf::Vector2f(medCX - 9.0f, crY + 4.0f));
-            crown.setPoint(1, sf::Vector2f(medCX - 11.0f, crY - 4.0f));
-            crown.setPoint(2, sf::Vector2f(medCX - 4.5f, crY + 0.5f));
-            crown.setPoint(3, sf::Vector2f(medCX,        crY - 7.0f));
-            crown.setPoint(4, sf::Vector2f(medCX + 4.5f, crY + 0.5f));
-            crown.setPoint(5, sf::Vector2f(medCX + 11.0f, crY - 4.0f));
-            crown.setPoint(6, sf::Vector2f(medCX + 9.0f, crY + 4.0f));
-            crown.setFillColor(scaleA(sf::Color(255, 224, 102, 250)));
-            crown.setOutlineThickness(0.8f);
-            crown.setOutlineColor(scaleA(sf::Color(115, 72, 12, 230)));
+            sf::Color crCol = scaleA(sf::Color(255, 224, 102, 250));
+            sf::VertexArray crown(sf::Triangles, 9);
+            // Left spike
+            crown[0] = sf::Vertex(sf::Vector2f(medCX - 9.0f,  crY + 4.0f), crCol);
+            crown[1] = sf::Vertex(sf::Vector2f(medCX - 11.0f, crY - 4.0f), crCol);
+            crown[2] = sf::Vertex(sf::Vector2f(medCX - 2.0f,  crY + 4.0f), crCol);
+            // Center spike
+            crown[3] = sf::Vertex(sf::Vector2f(medCX - 5.5f,  crY + 4.0f), crCol);
+            crown[4] = sf::Vertex(sf::Vector2f(medCX,         crY - 7.0f), crCol);
+            crown[5] = sf::Vertex(sf::Vector2f(medCX + 5.5f,  crY + 4.0f), crCol);
+            // Right spike
+            crown[6] = sf::Vertex(sf::Vector2f(medCX + 2.0f,  crY + 4.0f), crCol);
+            crown[7] = sf::Vertex(sf::Vector2f(medCX + 11.0f, crY - 4.0f), crCol);
+            crown[8] = sf::Vertex(sf::Vector2f(medCX + 9.0f,  crY + 4.0f), crCol);
             window.draw(crown);
         }
 

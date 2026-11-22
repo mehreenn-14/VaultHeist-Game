@@ -8,10 +8,6 @@
 #include <SFML/System.hpp>
 #include <string>
 
-// ---------------------------------------------------------------------------
-// PlaceholderScreen - simple "Coming soon" screen for menu entries that do
-// not have a real screen yet. Back button and Esc return to the main menu.
-// ---------------------------------------------------------------------------
 
 class PlaceholderScreen : public Screen {
 public:
@@ -32,6 +28,7 @@ public:
     void onEnter() override;
 
     void setNotImplemented(int actId, const std::string& label);
+    void setReturnScreen(int screenId);
 
 private:
     void updateLayout(float windowWidth, float windowHeight);
@@ -40,6 +37,7 @@ private:
     void destroyTexts();
     bool isSettingsMode() const;
     bool isLeaderboardMode() const;
+    bool handleSettingsClick(float mx, float my);
     void drawSettingsContent(sf::RenderWindow& window);
     void drawLeaderboardContent(sf::RenderWindow& window);
     void initEmbers();
@@ -80,6 +78,8 @@ private:
     bool m_btnPressed;
 
     int m_nextScreen;
+    int m_returnScreenId;
+    std::string m_settingsStatus;
 
     sf::Text* m_titleText;
     sf::Text* m_comingText;
