@@ -4,11 +4,18 @@
 #include <iomanip>
 #include <string>
 #include "heap.h"
-using namespace std;
 
-static double elapsedMs(clock_t start, clock_t end)
+static double elapsedMs(std::clock_t start, std::clock_t end)
 {
 	return (static_cast<double>(end - start) * 1000.0) / static_cast<double>(CLOCKS_PER_SEC);
+}
+
+static unsigned int gLcgState = 4100u;
+static void lcgSeed(unsigned int seed) { gLcgState = (seed != 0u) ? seed : 1u; }
+static unsigned int lcgNext()
+{
+	gLcgState = gLcgState * 1664525u + 1013904223u;
+	return gLcgState;
 }
 
 static void copyIntArray(int* dst, const int* src, int n)
@@ -21,13 +28,13 @@ static void copyIntArray(int* dst, const int* src, int n)
 
 static void fillRandom(int* arr, int n, unsigned int seed)
 {
-	srand(seed);
-	for (int i = 0; i < n; i++) arr[i] = rand() % 100000;
+	lcgSeed(seed);
+	for (int i = 0; i < n; i++) arr[i] = static_cast<int>(lcgNext() % 1000000u);
 }
 
 static void fillSorted(int* arr, int n)
 {
-	for (int i = 0; i < n; i++) arr[i] = i;
+	for (int i = 0; i < n; i++) arr[i] = i + 1;
 }
 
 static void fillReverseSorted(int* arr, int n)
@@ -37,8 +44,8 @@ static void fillReverseSorted(int* arr, int n)
 
 static void fillDuplicateHeavy(int* arr, int n, unsigned int seed)
 {
-	srand(seed);
-	for (int i = 0; i < n; i++) arr[i] = (rand() % 12) * 10;
+	lcgSeed(seed);
+	for (int i = 0; i < n; i++) arr[i] = static_cast<int>(lcgNext() % 12u) * 10;
 }
 
 static bool isArraySortedAscending(const int* arr, int n)
@@ -57,7 +64,7 @@ struct SortMetrics
 {
 	long long comparisons;
 	long long swapsOrMoves;
-	size_t auxBytes;
+	std::size_t auxBytes;
 	const char* auxComplexity;
 };
 
@@ -137,7 +144,7 @@ static void mergeSort(int* arr, int n, SortMetrics& m)
 {
 	m.comparisons = 0;
 	m.swapsOrMoves = 0;
-	m.auxBytes = static_cast<size_t>(n) * sizeof(int);
+	m.auxBytes = static_cast<std::size_t>(n) * sizeof(int);
 	m.auxComplexity = "O(n)";
 	if (n <= 1) return;
 
@@ -147,6 +154,25 @@ static void mergeSort(int* arr, int n, SortMetrics& m)
 }
 
 // 3. Quick Sort (median-of-three Hoare partition, tail-call optimised -> O(log n) stack)
+static int medianOfThreePivot(int a, int b, int c, SortMetrics& m)
+{
+	m.comparisons++;
+	if (a <= b)
+	{
+		m.comparisons++;
+		if (b <= c) return b;
+		m.comparisons++;
+		return (a <= c) ? c : a;
+	}
+	else
+	{
+		m.comparisons++;
+		if (a <= c) return a;
+		m.comparisons++;
+		return (b <= c) ? c : b;
+	}
+}
+
 static void quickSortRange(int* arr, int low, int high, int depth, int& maxDepth, SortMetrics& m)
 {
 	while (low < high)
@@ -154,13 +180,7 @@ static void quickSortRange(int* arr, int low, int high, int depth, int& maxDepth
 		if (depth > maxDepth) maxDepth = depth;
 
 		int mid = low + (high - low) / 2;
-		// Median-of-three pivot value
-		int a = arr[low], b = arr[mid], c = arr[high];
-		int pivot = b;
-		m.comparisons += 2;
-		if ((a <= b && b <= c) || (c <= b && b <= a)) pivot = b;
-		else if ((b <= a && a <= c) || (c <= a && a <= b)) pivot = a;
-		else pivot = c;
+		int pivot = medianOfThreePivot(arr[low], arr[mid], arr[high], m);
 
 		int i = low - 1;
 		int j = high + 1;
@@ -199,37 +219,71 @@ static void quickSort(int* arr, int n, SortMetrics& m)
 	{
 		quickSortRange(arr, 0, n - 1, 1, maxDepth, m);
 	}
-	// Approximate stack frame usage (low, high, depth ints per recursive level)
-	m.auxBytes = static_cast<size_t>(maxDepth) * 3 * sizeof(int);
+	m.auxBytes = static_cast<std::size_t>(maxDepth) * 3 * sizeof(int);
 }
 
 // ============================================================================
-// Experiment 5: Bottom-Up Max Heap Construction (O(n))
+// Experiment 5: Bottom-Up buildMaxHeap O(n) vs Repeated Insert O(n log n)
 // ============================================================================
 static void runBuildBenchmark(int n)
 {
 	int* arr = new int[n];
 	MaxHeap h(n);
 	h.setEventRecording(false);
+	int reps = (n <= 100) ? 500 : ((n <= 1000) ? 80 : 10);
 
-	const char* names[2] = { "Random", "Sorted(Asc)" };
-	for (int t = 0; t < 2; t++)
+	const char* names[3] = { "Random", "Sorted(Asc)", "Reverse(Desc)" };
+	for (int t = 0; t < 3; t++)
 	{
 		if (t == 0) fillRandom(arr, n, 4100u + static_cast<unsigned int>(n));
-		else fillSorted(arr, n);
+		else if (t == 1) fillSorted(arr, n);
+		else fillReverseSorted(arr, n);
 
-		h.resetMetrics();
-		clock_t start = clock();
-		h.buildMaxHeap(arr, n);
-		clock_t end = clock();
+		// A) Bottom-up O(n) buildMaxHeap
+		std::clock_t startBuild = std::clock();
+		for (int r = 0; r < reps; r++)
+		{
+			h.resetMetrics();
+			h.buildMaxHeap(arr, n);
+		}
+		std::clock_t endBuild = std::clock();
+		double buildMs = elapsedMs(startBuild, endBuild) / static_cast<double>(reps);
+		int buildCmps = h.getComparisonCount();
+		int buildSwaps = h.getSwapCount();
+		bool buildValid = h.isValid();
 
-		double ms = elapsedMs(start, end);
-		cout << left << setw(8) << n
-			<< setw(15) << names[t]
-			<< setw(12) << fixed << setprecision(3) << ms
-			<< setw(14) << h.getComparisonCount()
-			<< setw(12) << h.getSwapCount()
-			<< (h.isValid() ? "VALID" : "INVALID") << endl;
+		// B) Top-down O(n log n) repeated insert
+		std::clock_t startIns = std::clock();
+		for (int r = 0; r < reps; r++)
+		{
+			h.clear();
+			h.resetMetrics();
+			for (int i = 0; i < n; i++)
+			{
+				h.insert(arr[i]);
+			}
+		}
+		std::clock_t endIns = std::clock();
+		double insMs = elapsedMs(startIns, endIns) / static_cast<double>(reps);
+		int insCmps = h.getComparisonCount();
+		int insSwaps = h.getSwapCount();
+		bool insValid = h.isValid();
+
+		std::cout << std::left << std::setw(8) << n
+			<< std::setw(15) << names[t]
+			<< std::setw(16) << "buildMaxHeap"
+			<< std::setw(12) << std::fixed << std::setprecision(4) << buildMs
+			<< std::setw(14) << buildCmps
+			<< std::setw(12) << buildSwaps
+			<< (buildValid ? "VALID" : "INVALID") << std::endl;
+
+		std::cout << std::left << std::setw(8) << n
+			<< std::setw(15) << names[t]
+			<< std::setw(16) << "RepeatedInsert"
+			<< std::setw(12) << std::fixed << std::setprecision(4) << insMs
+			<< std::setw(14) << insCmps
+			<< std::setw(12) << insSwaps
+			<< (insValid ? "VALID" : "INVALID") << std::endl;
 	}
 
 	delete[] arr;
@@ -243,6 +297,7 @@ static void runHeapSortBenchmark(int n)
 	int* arr = new int[n];
 	MaxHeap h(n);
 	h.setEventRecording(false);
+	int reps = (n <= 100) ? 200 : ((n <= 1000) ? 30 : 3);
 
 	const char* names[4] = { "Random", "Sorted", "Reverse", "Duplicates" };
 	for (int t = 0; t < 4; t++)
@@ -252,18 +307,22 @@ static void runHeapSortBenchmark(int n)
 		else if (t == 2) fillReverseSorted(arr, n);
 		else fillDuplicateHeavy(arr, n, 4600u + static_cast<unsigned int>(n));
 
-		h.resetMetrics();
-		clock_t start = clock();
-		h.heapSort(arr, n);
-		clock_t end = clock();
+		std::clock_t start = std::clock();
+		for (int r = 0; r < reps; r++)
+		{
+			h.loadUnsortedArray(arr, n);
+			h.resetMetrics();
+			h.heapSort();
+		}
+		std::clock_t end = std::clock();
 
-		double ms = elapsedMs(start, end);
-		cout << left << setw(8) << n
-			<< setw(15) << names[t]
-			<< setw(12) << fixed << setprecision(3) << ms
-			<< setw(14) << h.getComparisonCount()
-			<< setw(12) << h.getSwapCount()
-			<< (h.isSortedAscending() ? "SORTED" : "FAIL") << endl;
+		double ms = elapsedMs(start, end) / static_cast<double>(reps);
+		std::cout << std::left << std::setw(8) << n
+			<< std::setw(15) << names[t]
+			<< std::setw(12) << std::fixed << std::setprecision(4) << ms
+			<< std::setw(14) << h.getComparisonCount()
+			<< std::setw(12) << h.getSwapCount()
+			<< (h.isSortedAscending() ? "SORTED" : "FAIL") << std::endl;
 	}
 
 	delete[] arr;
@@ -278,6 +337,8 @@ static void runSortingComparison(int n)
 	int* work = new int[n];
 	MaxHeap h(n);
 	h.setEventRecording(false);
+	int fastReps = (n <= 100) ? 200 : ((n <= 1000) ? 25 : 3);
+	int insReps  = (n <= 100) ? 200 : ((n <= 1000) ? 15 : 1);
 
 	const char* distNames[4] = { "Random", "Sorted", "Reverse", "Duplicates" };
 	for (int d = 0; d < 4; d++)
@@ -287,71 +348,84 @@ static void runSortingComparison(int n)
 		else if (d == 2) fillReverseSorted(base, n);
 		else fillDuplicateHeavy(base, n, 5200u + static_cast<unsigned int>(n));
 
-		// 1) Heap Sort (in-place on MaxHeap's internal array)
+		// 1) Heap Sort (in-place on MaxHeap's internal array, including buildMaxHeap)
 		{
-			h.resetMetrics();
-			clock_t t0 = clock();
-			h.heapSort(base, n);
-			clock_t t1 = clock();
-			cout << left << setw(8) << n
-				<< setw(12) << distNames[d]
-				<< setw(16) << "Heap Sort"
-				<< setw(12) << fixed << setprecision(3) << elapsedMs(t0, t1)
-				<< setw(15) << h.getComparisonCount()
-				<< setw(15) << h.getSwapCount()
-				<< setw(18) << "O(1) (0 B)"
-				<< (h.isSortedAscending() ? "OK" : "FAIL") << endl;
+			std::clock_t t0 = std::clock();
+			for (int r = 0; r < fastReps; r++)
+			{
+				h.loadUnsortedArray(base, n);
+				h.resetMetrics();
+				h.heapSort();
+			}
+			std::clock_t t1 = std::clock();
+			std::cout << std::left << std::setw(8) << n
+				<< std::setw(12) << distNames[d]
+				<< std::setw(16) << "Heap Sort"
+				<< std::setw(12) << std::fixed << std::setprecision(4) << (elapsedMs(t0, t1) / static_cast<double>(fastReps))
+				<< std::setw(15) << h.getComparisonCount()
+				<< std::setw(15) << h.getSwapCount()
+				<< std::setw(18) << "O(1) (0 B)"
+				<< (h.isSortedAscending() ? "OK" : "FAIL") << std::endl;
 		}
 
 		// 2) Merge Sort
 		{
-			copyIntArray(work, base, n);
 			SortMetrics m;
-			clock_t t0 = clock();
-			mergeSort(work, n, m);
-			clock_t t1 = clock();
-			cout << left << setw(8) << n
-				<< setw(12) << distNames[d]
-				<< setw(16) << "Merge Sort"
-				<< setw(12) << fixed << setprecision(3) << elapsedMs(t0, t1)
-				<< setw(15) << m.comparisons
-				<< setw(15) << m.swapsOrMoves
-				<< setw(18) << (string(m.auxComplexity) + " (" + to_string(m.auxBytes) + " B)")
-				<< (isArraySortedAscending(work, n) ? "OK" : "FAIL") << endl;
+			std::clock_t t0 = std::clock();
+			for (int r = 0; r < fastReps; r++)
+			{
+				copyIntArray(work, base, n);
+				mergeSort(work, n, m);
+			}
+			std::clock_t t1 = std::clock();
+			std::cout << std::left << std::setw(8) << n
+				<< std::setw(12) << distNames[d]
+				<< std::setw(16) << "Merge Sort"
+				<< std::setw(12) << std::fixed << std::setprecision(4) << (elapsedMs(t0, t1) / static_cast<double>(fastReps))
+				<< std::setw(15) << m.comparisons
+				<< std::setw(15) << m.swapsOrMoves
+				<< std::setw(18) << (std::string(m.auxComplexity) + " (" + std::to_string(m.auxBytes) + " B)")
+				<< (isArraySortedAscending(work, n) ? "OK" : "FAIL") << std::endl;
 		}
 
 		// 3) Quick Sort
 		{
-			copyIntArray(work, base, n);
 			SortMetrics m;
-			clock_t t0 = clock();
-			quickSort(work, n, m);
-			clock_t t1 = clock();
-			cout << left << setw(8) << n
-				<< setw(12) << distNames[d]
-				<< setw(16) << "Quick Sort"
-				<< setw(12) << fixed << setprecision(3) << elapsedMs(t0, t1)
-				<< setw(15) << m.comparisons
-				<< setw(15) << m.swapsOrMoves
-				<< setw(18) << (string(m.auxComplexity) + " (" + to_string(m.auxBytes) + " B)")
-				<< (isArraySortedAscending(work, n) ? "OK" : "FAIL") << endl;
+			std::clock_t t0 = std::clock();
+			for (int r = 0; r < fastReps; r++)
+			{
+				copyIntArray(work, base, n);
+				quickSort(work, n, m);
+			}
+			std::clock_t t1 = std::clock();
+			std::cout << std::left << std::setw(8) << n
+				<< std::setw(12) << distNames[d]
+				<< std::setw(16) << "Quick Sort"
+				<< std::setw(12) << std::fixed << std::setprecision(4) << (elapsedMs(t0, t1) / static_cast<double>(fastReps))
+				<< std::setw(15) << m.comparisons
+				<< std::setw(15) << m.swapsOrMoves
+				<< std::setw(18) << (std::string(m.auxComplexity) + " (" + std::to_string(m.auxBytes) + " B)")
+				<< (isArraySortedAscending(work, n) ? "OK" : "FAIL") << std::endl;
 		}
 
 		// 4) Insertion Sort
 		{
-			copyIntArray(work, base, n);
 			SortMetrics m;
-			clock_t t0 = clock();
-			insertionSort(work, n, m);
-			clock_t t1 = clock();
-			cout << left << setw(8) << n
-				<< setw(12) << distNames[d]
-				<< setw(16) << "Insertion Sort"
-				<< setw(12) << fixed << setprecision(3) << elapsedMs(t0, t1)
-				<< setw(15) << m.comparisons
-				<< setw(15) << m.swapsOrMoves
-				<< setw(18) << "O(1) (0 B)"
-				<< (isArraySortedAscending(work, n) ? "OK" : "FAIL") << endl;
+			std::clock_t t0 = std::clock();
+			for (int r = 0; r < insReps; r++)
+			{
+				copyIntArray(work, base, n);
+				insertionSort(work, n, m);
+			}
+			std::clock_t t1 = std::clock();
+			std::cout << std::left << std::setw(8) << n
+				<< std::setw(12) << distNames[d]
+				<< std::setw(16) << "Insertion Sort"
+				<< std::setw(12) << std::fixed << std::setprecision(4) << (elapsedMs(t0, t1) / static_cast<double>(insReps))
+				<< std::setw(15) << m.comparisons
+				<< std::setw(15) << m.swapsOrMoves
+				<< std::setw(18) << "O(1) (0 B)"
+				<< (isArraySortedAscending(work, n) ? "OK" : "FAIL") << std::endl;
 		}
 	}
 
@@ -363,22 +437,22 @@ int main()
 {
 	int sizes[3] = { 100, 1000, 10000 };
 
-	cout << "=== Section 10: Bottom-Up Max Heap Construction (Event Recording OFF) ===" << endl;
-	cout << left << setw(8) << "n" << setw(15) << "Input" << setw(12) << "Time(ms)"
-		<< setw(14) << "Comparisons" << setw(12) << "Swaps" << "Check" << endl;
+	std::cout << "=== Section 10: Bottom-Up buildMaxHeap O(n) vs Repeated Insert O(n log n) (Event Recording OFF) ===" << std::endl;
+	std::cout << std::left << std::setw(8) << "n" << std::setw(15) << "Input" << std::setw(16) << "Method"
+		<< std::setw(12) << "Time(ms)" << std::setw(14) << "Comparisons" << std::setw(12) << "Swaps" << "Check" << std::endl;
 	for (int i = 0; i < 3; i++) runBuildBenchmark(sizes[i]);
 
-	cout << endl;
-	cout << "=== Section 10: Heap Sort Benchmark (Event Recording OFF) ===" << endl;
-	cout << left << setw(8) << "n" << setw(15) << "Input" << setw(12) << "Time(ms)"
-		<< setw(14) << "Comparisons" << setw(12) << "Swaps" << "Check" << endl;
+	std::cout << std::endl;
+	std::cout << "=== Section 10: Heap Sort Benchmark (Event Recording OFF) ===" << std::endl;
+	std::cout << std::left << std::setw(8) << "n" << std::setw(15) << "Input" << std::setw(12) << "Time(ms)"
+		<< std::setw(14) << "Comparisons" << std::setw(12) << "Swaps" << "Check" << std::endl;
 	for (int i = 0; i < 3; i++) runHeapSortBenchmark(sizes[i]);
 
-	cout << endl;
-	cout << "=== Section 10: Sorting Algorithm Comparison (Heap vs Merge vs Quick vs Insertion) ===" << endl;
-	cout << left << setw(8) << "n" << setw(12) << "Input" << setw(16) << "Algorithm"
-		<< setw(12) << "Time(ms)" << setw(15) << "Comparisons"
-		<< setw(15) << "Swaps/Moves" << setw(18) << "Aux Space" << "Check" << endl;
+	std::cout << std::endl;
+	std::cout << "=== Section 10: Sorting Algorithm Comparison (Heap vs Merge vs Quick vs Insertion) ===" << std::endl;
+	std::cout << std::left << std::setw(8) << "n" << std::setw(12) << "Input" << std::setw(16) << "Algorithm"
+		<< std::setw(12) << "Time(ms)" << std::setw(15) << "Comparisons"
+		<< std::setw(15) << "Swaps/Moves" << std::setw(18) << "Aux Space" << "Check" << std::endl;
 	for (int i = 0; i < 3; i++) runSortingComparison(sizes[i]);
 
 	return 0;

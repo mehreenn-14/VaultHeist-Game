@@ -174,7 +174,7 @@ namespace GameFonts {
             return sf::Vector2f(b.width, b.height);
         }
 
-        static sf::Text runText;
+        sf::Text runText;
         runText.setOrigin(0.0f, 0.0f);
         runText.setPosition(0.0f, 0.0f);
         runText.setStyle(style);
@@ -215,14 +215,20 @@ namespace GameFonts {
         size_t nl = str.find('\n');
         if (nl != std::string::npos) {
             float lineStep = static_cast<float>(charSize) * 1.32f;
-            float curY = y;
+            int lineCount = 1;
+            for (size_t k = 0; k < str.size(); ++k) {
+                if (str[k] == '\n') ++lineCount;
+            }
+            float curY = centeredY
+                ? (y - static_cast<float>(lineCount - 1) * lineStep * 0.5f)
+                : y;
             size_t start = 0;
             while (start <= str.size()) {
                 size_t end = str.find('\n', start);
                 std::string line = (end == std::string::npos) ? str.substr(start) : str.substr(start, end - start);
                 if (!line.empty()) {
                     drawGartuxText(window, line, x, curY, charSize, fillColor, style,
-                        fallbackFont, centeredX, false, outlineThickness, outlineColor, letterSpacing);
+                        fallbackFont, centeredX, centeredY, outlineThickness, outlineColor, letterSpacing);
                 }
                 if (end == std::string::npos) break;
                 curY += lineStep;
@@ -236,7 +242,7 @@ namespace GameFonts {
         const sf::Font* fbPtr = manlineSlabsFont();
         const sf::Font& fb = (fbPtr != nullptr) ? *fbPtr : fallbackFont;
 
-        static sf::Text runText;
+        sf::Text runText;
         runText.setStyle(style);
         runText.setFillColor(fillColor);
         runText.setOutlineThickness(outlineThickness);

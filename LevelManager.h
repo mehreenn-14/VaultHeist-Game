@@ -11,7 +11,6 @@
 #include "bst.h"
 #include "SaveManager.h"
 #include "ScoreSystem.h"
-using namespace std;
 
 const int LEVEL_MODE_BADGES = 1;
 const int LEVEL_MODE_SINGLE_ROT = 2;
@@ -87,12 +86,12 @@ const int SNAPSHOT_BUF_CAPACITY = 2048;
 struct LevelDefinition
 {
 	int levelId;
-	string code;
+	std::string code;
 	int mode;
 	int seed;
-	string name;
-	string objective;
-	string hint;
+	std::string name;
+	std::string objective;
+	std::string hint;
 	int stageCount;
 	int stageKeyCounts[MAX_STAGE_COUNT];
 	int stageKeys[MAX_STAGE_COUNT][MAX_STAGE_KEYS];
@@ -120,6 +119,8 @@ class LevelManager
 
 	// Act 1 & Act 2 runtime state
 	int act1ExpectedIds[MAX_BADGE_TARGETS];
+	int act1ReverseIds[MAX_BADGE_TARGETS];
+	bool act1UsingReversePath;
 	bool act1Tagged[MAX_BADGE_TARGETS];
 	int act1TotalSteps;
 	int act1Step;
@@ -130,8 +131,13 @@ class LevelManager
 	bool act1LCAFound;
 	bool act1HeightsDone;
 	int act1ExpectedDiameter;
-	string act1SeqLine1;
-	string act1SeqLine2;
+	std::string act1SeqLine1;
+	std::string act1SeqLine2;
+	int act1OriginalKeys[MAX_STAGE_KEYS];
+	int act1OriginalKeyCount;
+	int act1TokenKeys[MAX_STAGE_KEYS];
+	bool act1TokenPlaced[MAX_STAGE_KEYS];
+	int act1TokenCount;
 
 	int act2QueryIndex;
 	int act2TargetKey;
@@ -166,7 +172,7 @@ class LevelManager
 	bool levelFailed;
 	bool duplicateRejected;
 	int lastRejectedKey;
-	string statusMessage;
+	std::string statusMessage;
 	bool stageWaitingAdvance;
 	float stageAdvanceTimer;
 
@@ -282,6 +288,10 @@ public:
 	bool handleAct1AutoStep();
 	bool handleAct1PreviewTraversal();
 	bool handleAct1Reconstruct(bool usePreIn);
+	bool handleAct1PlaceToken(int tokenKey, int parentNodeId, bool asLeft);
+	int getAct1TokenCount() const;
+	int getAct1TokenKey(int index) const;
+	bool isAct1TokenPlaced(int index) const;
 	bool handleAct1ReportDiameter();
 	bool handleAct1AutoMirror();
 
@@ -298,7 +308,7 @@ public:
 	bool isAct1LCAFound() const;
 	int getAct1TraversalType() const;
 	int getAct2TargetKey() const;
-	string getAct12PanelSummary() const;
+	std::string getAct12PanelSummary() const;
 
 	// Act 4 Heap player actions
 	bool isHeapMode(int mode) const;
@@ -320,7 +330,9 @@ public:
 	int getHeapTargetExtractions() const;
 	int getRecommendedHeapIndex() const;
 	bool hasFinalVaultBadge() const;
-	string getSortedArrayString() const;
+	std::string getSortedArrayString() const;
+	std::string getSortedSliceString() const;
+	int calculateEndlessScore() const;
 	ScoreSystem& getScoreSystem();
 	const ScoreSystem& getScoreSystem() const;
 	SaveManager& getSaveManager();
@@ -330,8 +342,8 @@ public:
 	bool wasDuplicateRejected() const;
 	void clearDuplicateFlag();
 	int getLastRejectedKey() const;
-	string getStatusMessage() const;
-	void setStatusMessage(const string& msg);
+	std::string getStatusMessage() const;
+	void setStatusMessage(const std::string& msg);
 
 	int getCurrentStage() const;
 	int getTotalStages() const;
@@ -366,6 +378,7 @@ public:
 	bool isEndlessNextDelete() const;
 
 private:
+	bool executeEndlessOperation(int predictedRotationCode, bool timedOut);
 	void notifyTreeWillMutate();
 	void notifyTreeMutated();
 	void setupStage(int stageIdx);

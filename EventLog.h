@@ -1,8 +1,7 @@
 #pragma once
 #include <string>
-using namespace std;
 
-const int EVENT_LOG_CAPACITY = 4096;
+const int EVENT_LOG_CAPACITY = 8192;
 
 const int EVENT_VISIT = 1;
 const int EVENT_COMPARE = 2;
@@ -16,6 +15,8 @@ const int EVENT_BALANCE_ALERT = 9;
 const int EVENT_DONE = 10;
 const int EVENT_HIGHLIGHT_SUBTREE = 11;
 const int EVENT_DUPLICATE = 12;
+
+const int EVENT_ROT_NONE = -1;
 
 const int HIGHLIGHT_VISITED = 1;
 const int HIGHLIGHT_SKIPPED = 2;
@@ -53,7 +54,7 @@ public:
 	int getDroppedCount() const;
 	void setRecording(bool enabled);
 	bool isRecording() const;
-	string eventTypeName(int type) const;
+	std::string eventTypeName(int type) const;
 
 private:
 	AVLTreeEvent events[EVENT_LOG_CAPACITY];

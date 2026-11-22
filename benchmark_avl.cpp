@@ -6,129 +6,181 @@
 #include <iomanip>
 #include <string>
 #include "avl.h"
-using namespace std;
+#include "bst.h"
 
-static double elapsedMs(clock_t start, clock_t end)
+static double elapsedMs(std::clock_t start, std::clock_t end)
 {
 	return (static_cast<double>(end - start) * 1000.0) / static_cast<double>(CLOCKS_PER_SEC);
 }
 
-// Helper for teammates's plain BST O(n) inorder kth scan hook
-int inorderKthScanSimulatedOnNodes(AVLNode* node, int& counter, int targetK)
+static unsigned int gLcgState = 1337u;
+static void lcgSeed(unsigned int seed) { gLcgState = (seed != 0u) ? seed : 1u; }
+static unsigned int lcgNext()
 {
-	if (node == nullptr)
-	{
-		return -1;
-	}
-	int leftVal = inorderKthScanSimulatedOnNodes(node->leftAVL(), counter, targetK);
-	if (counter == targetK)
-	{
-		return leftVal;
-	}
-	counter++;
-	if (counter == targetK)
-	{
-		return node->key;
-	}
-	return inorderKthScanSimulatedOnNodes(node->rightAVL(), counter, targetK);
+	gLcgState = gLcgState * 1664525u + 1013904223u;
+	return gLcgState;
 }
 
-void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* randomKeys)
+static void generateUniqueRandomKeys(int* keys, int n, unsigned int seed)
 {
-	srand(1337 + n);
+	lcgSeed(seed);
 	for (int i = 0; i < n; i++)
 	{
-		randomKeys[i] = (rand() * 32768 + rand()) % (n * 10 + 100) + 1;
+		keys[i] = i + 1;
 	}
+	for (int i = n - 1; i > 0; i--)
+	{
+		int j = static_cast<int>(lcgNext() % static_cast<unsigned int>(i + 1));
+		int tmp = keys[i];
+		keys[i] = keys[j];
+		keys[j] = tmp;
+	}
+}
 
-	// 1. Sorted Insertion (1 .. n)
-	sortedTree->clear();
-	sortedTree->setEventRecording(false);
-	clock_t startSortedIns = clock();
+void runExperimentForN(int n, AVLTree* sortedAvl, AVLTree* randomAvl, BST* sortedBst, BST* randomBst, int* randomKeys)
+{
+	generateUniqueRandomKeys(randomKeys, n, 1337u + static_cast<unsigned int>(n));
+	int buildReps = (n <= 100) ? 100 : ((n <= 1000) ? 15 : 1);
+
+	// 1. Sorted Insertion (1 .. n) on AVLTree and plain BST
+	int sortedAvlHeight = 0;
+	int sortedInsertRotations = 0;
+	std::clock_t startSortedAvlIns = std::clock();
+	for (int r = 0; r < buildReps; r++)
+	{
+		sortedAvl->clear();
+		sortedAvl->setEventRecording(false);
+		for (int i = 1; i <= n; i++)
+		{
+			sortedAvl->insert(i);
+		}
+	}
+	std::clock_t endSortedAvlIns = std::clock();
+	sortedAvlHeight = sortedAvl->getHeight(sortedAvl->getRoot());
+	sortedInsertRotations = sortedAvl->getRotationCount();
+	double sortedAvlInsMs = elapsedMs(startSortedAvlIns, endSortedAvlIns) / static_cast<double>(buildReps);
+
+	sortedBst->clear();
+	sortedBst->setEventRecording(false);
+	std::clock_t startSortedBstIns = std::clock();
 	for (int i = 1; i <= n; i++)
 	{
-		sortedTree->insert(i);
+		sortedBst->insert(i);
 	}
-	clock_t endSortedIns = clock();
-	int sortedHeight = sortedTree->getHeight(sortedTree->getRoot());
-	int sortedInsertRotations = sortedTree->getRotationCount();
-	double sortedInsMs = elapsedMs(startSortedIns, endSortedIns);
+	std::clock_t endSortedBstIns = std::clock();
+	int sortedBstHeight = sortedBst->getHeight();
+	double sortedBstInsMs = elapsedMs(startSortedBstIns, endSortedBstIns);
 
-	// 2. Random Insertion (n keys)
-	randomTree->clear();
-	randomTree->setEventRecording(false);
-	int uniqueInserted = 0;
-	clock_t startRandIns = clock();
-	for (int i = 0; i < n; i++)
+	// 2. Random Insertion (n unique keys) on AVLTree and plain BST
+	std::clock_t startRandAvlIns = std::clock();
+	for (int r = 0; r < buildReps; r++)
 	{
-		if (randomTree->insert(randomKeys[i]))
+		randomAvl->clear();
+		randomAvl->setEventRecording(false);
+		for (int i = 0; i < n; i++)
 		{
-			uniqueInserted++;
+			randomAvl->insert(randomKeys[i]);
 		}
 	}
-	// Top up so randomTree has exactly n nodes
-	int filler = n * 10 + 500;
-	while (uniqueInserted < n)
-	{
-		if (randomTree->insert(filler))
-		{
-			uniqueInserted++;
-		}
-		filler += 3;
-	}
-	clock_t endRandIns = clock();
-	int randomHeight = randomTree->getHeight(randomTree->getRoot());
-	int randomInsertRotations = randomTree->getRotationCount();
-	double randInsMs = elapsedMs(startRandIns, endRandIns);
+	std::clock_t endRandAvlIns = std::clock();
+	int randomAvlHeight = randomAvl->getHeight(randomAvl->getRoot());
+	int randomInsertRotations = randomAvl->getRotationCount();
+	double randAvlInsMs = elapsedMs(startRandAvlIns, endRandAvlIns) / static_cast<double>(buildReps);
 
-	// 3. 10,000 Random Searches (average comparisons/steps and time)
+	std::clock_t startRandBstIns = std::clock();
+	for (int r = 0; r < buildReps; r++)
+	{
+		randomBst->clear();
+		randomBst->setEventRecording(false);
+		for (int i = 0; i < n; i++)
+		{
+			randomBst->insert(randomKeys[i]);
+		}
+	}
+	std::clock_t endRandBstIns = std::clock();
+	int randomBstHeight = randomBst->getHeight();
+	double randBstInsMs = elapsedMs(startRandBstIns, endRandBstIns) / static_cast<double>(buildReps);
+
+	// 3. 10,000 Uniform Random Searches (average comparisons/steps and time)
 	const int SEARCH_TRIALS = 10000;
-	sortedTree->resetStepCount();
-	clock_t startSortedSearch = clock();
+	lcgSeed(9001u + static_cast<unsigned int>(n));
+	sortedAvl->resetStepCount();
+	std::clock_t startSortedAvlSearch = std::clock();
 	for (int q = 0; q < SEARCH_TRIALS; q++)
 	{
-		int target = (q % n) + 1;
-		sortedTree->search(target);
+		int target = static_cast<int>(lcgNext() % static_cast<unsigned int>(n)) + 1;
+		sortedAvl->search(target);
 	}
-	clock_t endSortedSearch = clock();
-	double avgStepsSortedSearch = static_cast<double>(sortedTree->getComparisonCount()) / static_cast<double>(SEARCH_TRIALS);
-	double sortedSearchMs = elapsedMs(startSortedSearch, endSortedSearch);
+	std::clock_t endSortedAvlSearch = std::clock();
+	double avgStepsSortedAvl = static_cast<double>(sortedAvl->getComparisonCount()) / static_cast<double>(SEARCH_TRIALS);
+	double sortedAvlSearchMs = elapsedMs(startSortedAvlSearch, endSortedAvlSearch);
 
-	randomTree->resetStepCount();
-	clock_t startRandSearch = clock();
+	lcgSeed(9001u + static_cast<unsigned int>(n));
+	randomAvl->resetStepCount();
+	std::clock_t startRandAvlSearch = std::clock();
 	for (int q = 0; q < SEARCH_TRIALS; q++)
 	{
-		int target = randomKeys[q % n];
-		randomTree->search(target);
+		int target = static_cast<int>(lcgNext() % static_cast<unsigned int>(n)) + 1;
+		randomAvl->search(target);
 	}
-	clock_t endRandSearch = clock();
-	double avgStepsRandSearch = static_cast<double>(randomTree->getComparisonCount()) / static_cast<double>(SEARCH_TRIALS);
-	double randSearchMs = elapsedMs(startRandSearch, endRandSearch);
+	std::clock_t endRandAvlSearch = std::clock();
+	double avgStepsRandAvl = static_cast<double>(randomAvl->getComparisonCount()) / static_cast<double>(SEARCH_TRIALS);
+	double randAvlSearchMs = elapsedMs(startRandAvlSearch, endRandAvlSearch);
 
-	// 4. Order Statistics: 1,000 kth(k) queries on AVL O(log n) vs O(n) Inorder Scan (BST hook)
+	lcgSeed(9001u + static_cast<unsigned int>(n));
+	sortedBst->resetStepCount();
+	std::clock_t startSortedBstSearch = std::clock();
+	for (int q = 0; q < SEARCH_TRIALS; q++)
+	{
+		int target = static_cast<int>(lcgNext() % static_cast<unsigned int>(n)) + 1;
+		sortedBst->search(target);
+	}
+	std::clock_t endSortedBstSearch = std::clock();
+	double avgStepsSortedBst = static_cast<double>(sortedBst->getComparisonCount()) / static_cast<double>(SEARCH_TRIALS);
+	double sortedBstSearchMs = elapsedMs(startSortedBstSearch, endSortedBstSearch);
+
+	lcgSeed(9001u + static_cast<unsigned int>(n));
+	randomBst->resetStepCount();
+	std::clock_t startRandBstSearch = std::clock();
+	for (int q = 0; q < SEARCH_TRIALS; q++)
+	{
+		int target = static_cast<int>(lcgNext() % static_cast<unsigned int>(n)) + 1;
+		randomBst->search(target);
+	}
+	std::clock_t endRandBstSearch = std::clock();
+	double avgStepsRandBst = static_cast<double>(randomBst->getComparisonCount()) / static_cast<double>(SEARCH_TRIALS);
+	double randBstSearchMs = elapsedMs(startRandBstSearch, endRandBstSearch);
+
+	// 4. Order Statistics: 1,000 kth(k) queries on AVLTree::kth O(log n) vs BST::kthSmallest O(n)
 	const int KTH_TRIALS = 1000;
-	clock_t startAvlKth = clock();
-	int checksumAvl = 0;
-	for (int q = 0; q < KTH_TRIALS; q++)
+	int kthAvlReps = (n <= 1000) ? 20 : 5;
+	std::clock_t startAvlKth = std::clock();
+	long long checksumAvl = 0;
+	for (int r = 0; r < kthAvlReps; r++)
 	{
-		int k = (q % n) + 1;
-		AVLNode* res = sortedTree->kth(k);
-		if (res != nullptr) checksumAvl += res->key;
+		checksumAvl = 0;
+		lcgSeed(7777u + static_cast<unsigned int>(n));
+		for (int q = 0; q < KTH_TRIALS; q++)
+		{
+			int k = static_cast<int>(lcgNext() % static_cast<unsigned int>(n)) + 1;
+			AVLNode* res = sortedAvl->kth(k);
+			if (res != nullptr) checksumAvl += res->key;
+		}
 	}
-	clock_t endAvlKth = clock();
-	double avlKthMs = elapsedMs(startAvlKth, endAvlKth);
+	std::clock_t endAvlKth = std::clock();
+	double avlKthMs = elapsedMs(startAvlKth, endAvlKth) / static_cast<double>(kthAvlReps);
 
-	// TEAMMATE BST HOOK: Replace inorderKthScanSimulatedOnNodes with teammate's BST::kthSmallest(k) when merging Act 2
-	clock_t startInorderKth = clock();
-	int checksumInorder = 0;
+	std::clock_t startBstKth = std::clock();
+	long long checksumBst = 0;
+	lcgSeed(7777u + static_cast<unsigned int>(n));
 	for (int q = 0; q < KTH_TRIALS; q++)
 	{
-		int k = (q % n) + 1;
-		int cnt = 0;
-		checksumInorder += inorderKthScanSimulatedOnNodes(sortedTree->getRoot(), cnt, k);
+		int k = static_cast<int>(lcgNext() % static_cast<unsigned int>(n)) + 1;
+		TreeNode* res = randomBst->kthSmallest(k);
+		if (res != nullptr) checksumBst += res->key;
 	}
-	clock_t endInorderKth = clock();
-	double inorderKthMs = elapsedMs(startInorderKth, endInorderKth);
+	std::clock_t endBstKth = std::clock();
+	double bstKthMs = elapsedMs(startBstKth, endBstKth);
 
 	// 5. Deletions: average rotations per delete and maximum rotations in a single delete
 	int totalSortedDelRot = 0;
@@ -136,9 +188,9 @@ void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* ran
 	int delCount = n / 2;
 	for (int i = 1; i <= delCount; i++)
 	{
-		int beforeRot = sortedTree->getRotationCount();
-		sortedTree->remove(i);
-		int deltaRot = sortedTree->getRotationCount() - beforeRot;
+		int beforeRot = sortedAvl->getRotationCount();
+		sortedAvl->remove(i);
+		int deltaRot = sortedAvl->getRotationCount() - beforeRot;
 		totalSortedDelRot += deltaRot;
 		if (deltaRot > maxSortedDelRot)
 		{
@@ -150,9 +202,9 @@ void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* ran
 	int maxRandDelRot = 0;
 	for (int i = 0; i < delCount; i++)
 	{
-		int beforeRot = randomTree->getRotationCount();
-		randomTree->remove(randomKeys[i]);
-		int deltaRot = randomTree->getRotationCount() - beforeRot;
+		int beforeRot = randomAvl->getRotationCount();
+		randomAvl->remove(randomKeys[i]);
+		int deltaRot = randomAvl->getRotationCount() - beforeRot;
 		totalRandDelRot += deltaRot;
 		if (deltaRot > maxRandDelRot)
 		{
@@ -165,48 +217,58 @@ void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* ran
 	double avgSortedDelRot = static_cast<double>(totalSortedDelRot) / static_cast<double>(delCount);
 	double avgRandDelRot = static_cast<double>(totalRandDelRot) / static_cast<double>(delCount);
 
-	cout << fixed << setprecision(3);
-	cout << "------------------------------------------------------------" << endl;
-	cout << "N = " << n << " (Event Recording: OFF)" << endl;
-	cout << "  [1] Final Height       | Sorted AVL: " << sortedHeight
-		<< " | Random AVL: " << randomHeight << " (Plain Sorted BST would be " << n << ")" << endl;
-	cout << "  [2] Build Time (ms)    | Sorted AVL: " << sortedInsMs
-		<< " ms | Random AVL: " << randInsMs << " ms" << endl;
-	cout << "  [3] 10,000 Searches    | Sorted Avg Steps: " << avgStepsSortedSearch
-		<< " (" << sortedSearchMs << " ms) | Random Avg Steps: " << avgStepsRandSearch
-		<< " (" << randSearchMs << " ms)" << endl;
-	cout << "  [4] Insert Rotations   | Sorted Total: " << sortedInsertRotations
+	std::cout << std::fixed << std::setprecision(3);
+	std::cout << "------------------------------------------------------------------------" << std::endl;
+	std::cout << "N = " << n << " (Event Recording: OFF)" << std::endl;
+	std::cout << "  [1] Final Height       | Sorted AVL: " << sortedAvlHeight
+		<< " vs Sorted BST: " << sortedBstHeight
+		<< " | Random AVL: " << randomAvlHeight
+		<< " vs Random BST: " << randomBstHeight << std::endl;
+	std::cout << "  [2] Build Time (ms)    | Sorted AVL: " << sortedAvlInsMs
+		<< " ms vs Sorted BST: " << sortedBstInsMs
+		<< " ms | Random AVL: " << randAvlInsMs
+		<< " ms vs Random BST: " << randBstInsMs << " ms" << std::endl;
+	std::cout << "  [3] 10,000 Searches    | Sorted AVL: " << avgStepsSortedAvl
+		<< " cmp (" << sortedAvlSearchMs << " ms) vs Sorted BST: " << avgStepsSortedBst
+		<< " cmp (" << sortedBstSearchMs << " ms)" << std::endl;
+	std::cout << "                         | Random AVL: " << avgStepsRandAvl
+		<< " cmp (" << randAvlSearchMs << " ms) vs Random BST: " << avgStepsRandBst
+		<< " cmp (" << randBstSearchMs << " ms)" << std::endl;
+	std::cout << "  [4] Insert Rotations   | Sorted Total: " << sortedInsertRotations
 		<< " (Avg: " << avgSortedInsRot << "/op) | Random Total: " << randomInsertRotations
-		<< " (Avg: " << avgRandInsRot << "/op)" << endl;
-	cout << "  [5] Delete Rotations   | Sorted Avg: " << avgSortedDelRot
+		<< " (Avg: " << avgRandInsRot << "/op)" << std::endl;
+	std::cout << "  [5] Delete Rotations   | Sorted Avg: " << avgSortedDelRot
 		<< "/op (Max/del: " << maxSortedDelRot << ") | Random Avg: " << avgRandDelRot
-		<< "/op (Max/del: " << maxRandDelRot << ")" << endl;
-	cout << "  [6] 1,000 kth Queries  | AVL O(log n) size-augmented: " << avlKthMs
-		<< " ms | O(n) Inorder Scan (BST hook): " << inorderKthMs
-		<< " ms [Checksums: " << (checksumAvl == checksumInorder ? "MATCH" : "DIFF") << "]" << endl;
+		<< "/op (Max/del: " << maxRandDelRot << ")" << std::endl;
+	std::cout << "  [6] 1,000 kth Queries  | AVL::kth O(log n): " << avlKthMs
+		<< " ms | BST::kthSmallest O(n): " << bstKthMs
+		<< " ms [Checksums: " << (checksumAvl == checksumBst ? "MATCH" : "DIFF") << "]" << std::endl;
 }
 
 int main()
 {
-	cout << "============================================================" << endl;
-	cout << "  VAULT HEIST - SECTION 10 AVL BENCHMARK & ANALYSIS SUITE" << endl;
-	cout << "============================================================" << endl;
+	std::cout << "========================================================================" << std::endl;
+	std::cout << "  VAULT HEIST - SECTION 10 AVL vs PLAIN BST BENCHMARK & ANALYSIS SUITE" << std::endl;
+	std::cout << "========================================================================" << std::endl;
 
-	// Single long-lived heap-allocated trees (never created on the stack in loops)
-	AVLTree* sortedTree = new AVLTree();
-	AVLTree* randomTree = new AVLTree();
+	AVLTree* sortedAvl = new AVLTree();
+	AVLTree* randomAvl = new AVLTree();
+	BST* sortedBst = new BST();
+	BST* randomBst = new BST();
 	int* randomKeys = new int[10005];
 
 	int sizes[3] = { 100, 1000, 10000 };
 	for (int i = 0; i < 3; i++)
 	{
-		runExperimentForN(sizes[i], sortedTree, randomTree, randomKeys);
+		runExperimentForN(sizes[i], sortedAvl, randomAvl, sortedBst, randomBst, randomKeys);
 	}
 
-	cout << "============================================================" << endl;
+	std::cout << "========================================================================" << std::endl;
 
 	delete[] randomKeys;
-	delete sortedTree;
-	delete randomTree;
+	delete sortedAvl;
+	delete randomAvl;
+	delete sortedBst;
+	delete randomBst;
 	return 0;
 }

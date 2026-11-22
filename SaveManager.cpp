@@ -54,6 +54,11 @@ bool SaveManager::restoreSnapshot(AVLTree& tree, const char* buffer)
 	return tree.restoreFromBuffer(buffer);
 }
 
+bool SaveManager::restoreSnapshotUnchecked(AVLTree& tree, const char* buffer)
+{
+	return tree.restoreFromBufferUnchecked(buffer);
+}
+
 bool SaveManager::saveHeap(const char* fileName, MaxHeap& heap)
 {
 	fstream file;
@@ -95,6 +100,12 @@ bool SaveManager::restoreHeapSnapshot(MaxHeap& heap, const char* buffer)
 
 bool SaveManager::saveGame(const char* fileName, const GameSaveData& data, AVLTree& endlessTree)
 {
+	MaxHeap emptyHeap;
+	return saveGame(fileName, data, endlessTree, emptyHeap);
+}
+
+bool SaveManager::saveGame(const char* fileName, const GameSaveData& data, AVLTree& endlessTree, MaxHeap& endlessHeap)
+{
 	fstream file;
 	file.open(fileName, ios::out | ios::trunc);
 	if (!file.is_open())
@@ -102,7 +113,7 @@ bool SaveManager::saveGame(const char* fileName, const GameSaveData& data, AVLTr
 		return false;
 	}
 
-	file << "VAULT_SAVE_V2" << endl;
+	file << "VAULT_SAVE_V3" << endl;
 	file << data.unlockedLevels << " " << data.randomSeed << " " << data.endlessBestScore << endl;
 	for (int i = 0; i < MAX_CAMPAIGN_LEVELS; i++)
 	{
@@ -114,6 +125,8 @@ bool SaveManager::saveGame(const char* fileName, const GameSaveData& data, AVLTr
 		file << data.bestScores[i] << " ";
 	}
 	file << endl;
+	endlessHeap.writeHeap(file);
+	file << endl;
 	endlessTree.writePreorder(file);
 	file << endl;
 
@@ -124,6 +137,12 @@ bool SaveManager::saveGame(const char* fileName, const GameSaveData& data, AVLTr
 
 bool SaveManager::loadGame(const char* fileName, GameSaveData& data, AVLTree& endlessTree)
 {
+	MaxHeap ignoredHeap;
+	return loadGame(fileName, data, endlessTree, ignoredHeap);
+}
+
+bool SaveManager::loadGame(const char* fileName, GameSaveData& data, AVLTree& endlessTree, MaxHeap& endlessHeap)
+{
 	fstream file;
 	file.open(fileName, ios::in);
 	if (!file.is_open())
@@ -132,7 +151,7 @@ bool SaveManager::loadGame(const char* fileName, GameSaveData& data, AVLTree& en
 	}
 
 	string header;
-	if (!(file >> header) || (header != "VAULT_SAVE_V1" && header != "VAULT_SAVE_V2"))
+	if (!(file >> header) || (header != "VAULT_SAVE_V1" && header != "VAULT_SAVE_V2" && header != "VAULT_SAVE_V3"))
 	{
 		file.close();
 		return false;
@@ -146,7 +165,7 @@ bool SaveManager::loadGame(const char* fileName, GameSaveData& data, AVLTree& en
 		file.close();
 		return false;
 	}
-	if (parsed.unlockedLevels < 0 || parsed.unlockedLevels > MAX_CAMPAIGN_LEVELS)
+	if (parsed.unlockedLevels < 1 || parsed.unlockedLevels > MAX_CAMPAIGN_LEVELS || parsed.endlessBestScore < 0)
 	{
 		file.close();
 		return false;
@@ -163,6 +182,15 @@ bool SaveManager::loadGame(const char* fileName, GameSaveData& data, AVLTree& en
 	for (int i = 0; i < slotCount; i++)
 	{
 		if (!(file >> parsed.bestScores[i]) || parsed.bestScores[i] < 0)
+		{
+			file.close();
+			return false;
+		}
+	}
+
+	if (header == "VAULT_SAVE_V3")
+	{
+		if (!endlessHeap.readHeapStream(file))
 		{
 			file.close();
 			return false;

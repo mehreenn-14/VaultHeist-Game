@@ -124,7 +124,9 @@ void LayoutEngine::computeLayout(TreeNode* root, float centerX, float topY, floa
 	}
 
 	int inorderCounter = 0;
-	assignInorderPositionsTreeNode(root, 0, 0, inorderCounter, horizontalSpacing, topY, verticalSpacing, radius);
+	int rootH = 0;
+	int rootSz = 0;
+	assignInorderPositionsTreeNode(root, 0, 0, inorderCounter, horizontalSpacing, topY, verticalSpacing, radius, rootH, rootSz);
 
 	float spanWidth = static_cast<float>(inorderCounter > 1 ? inorderCounter - 1 : 0) * horizontalSpacing;
 	float shiftX = centerX - spanWidth * 0.5f;
@@ -145,42 +147,52 @@ void LayoutEngine::computeLayout(TreeNode* root, float centerX, float topY, floa
 }
 
 void LayoutEngine::assignInorderPositionsTreeNode(TreeNode* node, int parentId, int depth,
-	int& inorderCounter, float horizontalSpacing, float topY, float verticalSpacing, float radius)
+	int& inorderCounter, float horizontalSpacing, float topY, float verticalSpacing, float radius,
+	int& outHeight, int& outSize)
 {
-	if (node == nullptr || nodeCount >= MAX_LAYOUT_NODES)
+	if (node == nullptr)
 	{
+		outHeight = 0;
+		outSize = 0;
 		return;
 	}
 
+	int lh = 0, lsz = 0;
 	assignInorderPositionsTreeNode(node->left, node->id, depth + 1,
-		inorderCounter, horizontalSpacing, topY, verticalSpacing, radius);
+		inorderCounter, horizontalSpacing, topY, verticalSpacing, radius, lh, lsz);
 
+	int myIdx = -1;
 	if (nodeCount < MAX_LAYOUT_NODES)
 	{
-		int lh = TreeNode::height(node->left);
-		int rh = TreeNode::height(node->right);
-
+		myIdx = nodeCount;
 		NodeVisualLayout item;
 		item.id = node->id;
 		item.key = node->key;
 		item.parentId = parentId;
 		item.leftId = node->left != nullptr ? node->left->id : 0;
 		item.rightId = node->right != nullptr ? node->right->id : 0;
-		item.height = (lh > rh ? lh : rh) + 1;
-		item.size = TreeNode::countnodes(node);
-		item.balanceFactor = lh - rh;
 		item.depth = depth;
 		item.x = static_cast<float>(inorderCounter) * horizontalSpacing;
 		item.y = topY + static_cast<float>(depth) * verticalSpacing;
 		item.radius = radius;
 
-		nodes[nodeCount] = item;
+		nodes[myIdx] = item;
 		nodeCount++;
 		inorderCounter++;
 	}
 
+	int rh = 0, rsz = 0;
 	assignInorderPositionsTreeNode(node->right, node->id, depth + 1,
-		inorderCounter, horizontalSpacing, topY, verticalSpacing, radius);
+		inorderCounter, horizontalSpacing, topY, verticalSpacing, radius, rh, rsz);
+
+	outHeight = (lh > rh ? lh : rh) + 1;
+	outSize = lsz + rsz + 1;
+	if (myIdx >= 0)
+	{
+		nodes[myIdx].height = outHeight;
+		nodes[myIdx].size = outSize;
+		nodes[myIdx].balanceFactor = lh - rh;
+	}
 }
 
 int LayoutEngine::getNodeCount() const
@@ -257,7 +269,7 @@ void HeapLayoutEngine::computeLayout(const int* values, int totalSize, int heapS
 {
 	treeNodeCount = 0;
 	arrayCellCount = 0;
-	activeHeapSize = heapSize;
+	activeHeapSize = 0;
 
 	if (values == nullptr || totalSize <= 0)
 	{
@@ -429,6 +441,12 @@ void HeapLayoutEngine::computeLayout(const int* values, int totalSize, int heapS
 		if (cx + cellW > maxX) maxX = cx + cellW;
 		if (cy - 26.0f < minY) minY = cy - 26.0f;
 		if (cy + cellH + 28.0f > maxY) maxY = cy + cellH + 28.0f;
+	}
+
+	if (clampedHeap == 0 && clampedTotal > 0)
+	{
+		float bannerTop = arrayTopY - 96.0f;
+		if (bannerTop < minY) minY = bannerTop;
 	}
 }
 

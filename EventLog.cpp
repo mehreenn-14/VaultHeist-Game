@@ -13,7 +13,7 @@ AVLTreeEvent::AVLTreeEvent()
 	result = 0;
 	oldValue = 0;
 	newValue = 0;
-	rotation = 0;
+	rotation = EVENT_ROT_NONE;
 	mode = 0;
 }
 

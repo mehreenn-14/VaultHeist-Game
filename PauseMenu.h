@@ -1,20 +1,5 @@
 #pragma once
 
-/*
- * PauseMenu — modal overlay drawn on top of the active level screen.
- *
- * Integration:
- *   The level screen owns a PauseMenu instance.
- *   Call pause.onEnter()      when the game is paused (resets animation state).
- *   Forward every sf::Event   via pause.handleEvent(event, window).
- *   Call pause.draw(window)   AFTER drawing the level, so the overlay sits on top.
- *   Each frame, poll:
- *     pause.isCloseRequested()  — true once the player has made a choice.
- *     pause.getAction()         — which choice was made (Resume / Restart / QuitToMap).
- *   Then dismiss the menu and act accordingly.
- */
-
-// Add to Screen.h ScreenID namespace: static const int PAUSE = 5;
 
 #include "Screen.h"
 #include "StartupScreen.h"
@@ -31,6 +16,8 @@ namespace PauseAction {
     static const int Resume = 1;
     static const int Restart = 2;
     static const int QuitToMap = 3;
+    static const int SaveGame = 4;
+    static const int Settings = 5;
 }
 
 class PauseMenu : public Screen {
@@ -66,6 +53,7 @@ private:
     sf::RectangleShape m_overlay;
     float              m_overlayAlpha;
     float              m_openTimer;
+    bool               m_cardAnimDone;
     bool               m_closeRequested;
     int                m_action;
 
@@ -89,10 +77,10 @@ private:
     // Divider
     sf::RectangleShape m_divider;
 
-    // 3 buttons
-    static const int   BTN_COUNT = 3;
-    static const float m_btnW;   // 300
-    static const float m_btnH;   // 52
+    // 5 buttons (Resume, Restart Level, Save Game, Settings, Quit to Map)
+    static const int   BTN_COUNT = 5;
+    static const float m_btnW;
+    static const float m_btnH;
 
     float m_btnX;
     float m_btnY[BTN_COUNT];

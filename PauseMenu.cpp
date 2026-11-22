@@ -6,17 +6,11 @@
 
 using namespace std;
 
-// ---------------------------------------------------------------------------
-// Static member definitions
-// ---------------------------------------------------------------------------
 const float PauseMenu::m_cardW    = 520.f;
-const float PauseMenu::m_cardH    = 440.f;
+const float PauseMenu::m_cardH    = 540.f;
 const float PauseMenu::m_btnW     = 360.f;
-const float PauseMenu::m_btnH     = 62.f;
+const float PauseMenu::m_btnH     = 52.f;
 
-// ---------------------------------------------------------------------------
-// Anonymous-namespace helpers (match StartupScreen.cpp style)
-// ---------------------------------------------------------------------------
 namespace {
 
     inline float numMin(float a, float b) { return (a < b) ? a : b; }
@@ -178,6 +172,7 @@ PauseMenu::PauseMenu()
     : m_windowSize(static_cast<float>(GameFonts::UI_WINDOW_WIDTH), static_cast<float>(GameFonts::UI_WINDOW_HEIGHT)),
       m_overlayAlpha(0.f),
       m_openTimer(0.f),
+      m_cardAnimDone(false),
       m_closeRequested(false),
       m_action(PauseAction::None),
       m_fontLoaded(false),
@@ -230,6 +225,8 @@ bool PauseMenu::loadFont(const std::string& fontPath) {
         const char* fallbacks[] = {
             "assets/Fonts/SuperShiny-0v0rG.ttf",
             "SuperShiny-0v0rG.ttf",
+            "../assets/Fonts/SuperShiny-0v0rG.ttf",
+            "../../assets/Fonts/SuperShiny-0v0rG.ttf",
             "assets/font.ttf",
             "arial.ttf",
             "C:/Windows/Fonts/segoeui.ttf",
@@ -264,11 +261,15 @@ bool PauseMenu::loadFont(const std::string& fontPath) {
     m_hintText = new sf::Text("ESC to resume", uiFont, GameFonts::scaleFont(12));
     m_hintText->setFillColor(sf::Color(160, 180, 225, 200));
 
-    // Button labels
-    const char* labels[BTN_COUNT] = { "RESUME", "RESTART LEVEL", "QUIT TO MAP" };
+    // Button labels (Manual §6.4: Resume, Restart Level, Save Game, Settings, Quit to Map)
+    const char* labels[BTN_COUNT] = {
+        "RESUME", "RESTART LEVEL", "SAVE GAME", "SETTINGS", "QUIT TO MAP"
+    };
     sf::Color btnColors[BTN_COUNT] = {
         sf::Color(255, 255, 255, 255),
-        sf::Color(220, 220, 220, 220),
+        sf::Color(235, 235, 245, 235),
+        sf::Color(255, 232, 145, 250),
+        sf::Color(220, 235, 255, 240),
         sf::Color(250, 156, 223, 255)
     };
     for (int i = 0; i < BTN_COUNT; ++i) {
@@ -327,9 +328,9 @@ void PauseMenu::updateLayout(float winW, float winH) {
 
     // Buttons
     m_btnX = (winW - m_btnW) * 0.5f;
-    m_btnY[0] = m_cardY + 178.f;
-    m_btnY[1] = m_cardY + 256.f;
-    m_btnY[2] = m_cardY + 334.f;
+    for (int i = 0; i < BTN_COUNT; ++i) {
+        m_btnY[i] = m_cardY + 156.f + static_cast<float>(i) * 66.f;
+    }
 
     // Title glow circle
     m_titleGlow.setRadius(135.f);
@@ -390,9 +391,11 @@ void PauseMenu::updateButtonVisuals(int i) {
                        x, y, m_btnW, m_btnH, hp, pr, true);
         break;
 
-    case 1: { // Restart – 0.85 brightness
-        float d = 0.85f;
-        drawPillButton(m_btnBodyVA[1], m_btnOutlineVA[1], m_btnGlowVA[1],
+    case 1: // Restart Level
+    case 2: // Save Game
+    case 3: { // Settings
+        float d = (i == 2) ? 0.92f : 0.85f;
+        drawPillButton(m_btnBodyVA[i], m_btnOutlineVA[i], m_btnGlowVA[i],
                        x, y, m_btnW, m_btnH, hp, pr, true,
                        sf::Color(static_cast<sf::Uint8>(140 * d), static_cast<sf::Uint8>(66  * d), static_cast<sf::Uint8>(157 * d)),
                        sf::Color(static_cast<sf::Uint8>(211 * d), static_cast<sf::Uint8>(100 * d), static_cast<sf::Uint8>(197 * d)),
@@ -401,8 +404,8 @@ void PauseMenu::updateButtonVisuals(int i) {
         break;
     }
 
-    case 2: // Quit to Map – outline only
-        drawOutlinePillButton(m_btnBodyVA[2], m_btnOutlineVA[2], m_btnGlowVA[2],
+    case 4: // Quit to Map – outline only
+        drawOutlinePillButton(m_btnBodyVA[4], m_btnOutlineVA[4], m_btnGlowVA[4],
                               x, y, m_btnW, m_btnH, hp, pr);
         break;
 
@@ -415,10 +418,13 @@ void PauseMenu::updateButtonVisuals(int i) {
 // update
 // ---------------------------------------------------------------------------
 void PauseMenu::update(float dt) {
-    // Advance open timer (rebuildCard clamps t to 1)
+    // Advance open timer (rebuildCard clamps t to 1 and runs once more when reaching 1)
     m_openTimer += dt;
 
-    if (m_openTimer < 0.18f) {
+    if (!m_cardAnimDone) {
+        if (m_openTimer >= 0.18f) {
+            m_cardAnimDone = true;
+        }
         rebuildCard();
     }
 
@@ -491,6 +497,14 @@ void PauseMenu::handleEvent(const sf::Event& event, const sf::RenderWindow& wind
                         m_action = PauseAction::Restart;
                         break;
                     case 2:
+                        m_closeRequested = true;
+                        m_action = PauseAction::SaveGame;
+                        break;
+                    case 3:
+                        m_closeRequested = true;
+                        m_action = PauseAction::Settings;
+                        break;
+                    case 4:
                         m_closeRequested = true;
                         m_action = PauseAction::QuitToMap;
                         break;
@@ -582,6 +596,7 @@ int PauseMenu::getAction() const {
 void PauseMenu::onEnter() {
     m_overlayAlpha   = 0.f;
     m_openTimer      = 0.f;
+    m_cardAnimDone   = false;
     m_closeRequested = false;
     m_action         = PauseAction::None;
 

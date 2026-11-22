@@ -5,7 +5,6 @@
 #include "LayoutEngine.h"
 #include "AnimationController.h"
 #include "LevelManager.h"
-using namespace std;
 
 const int MAX_PANEL_BUTTONS = 14;
 
@@ -44,7 +43,7 @@ const int PANEL_ACT_RUN_RANGE    = 45;
 struct PanelButtonRect
 {
 	int actionId;
-	string label;
+	std::string label;
 	float x;
 	float y;
 	float w;
@@ -90,7 +89,6 @@ class Renderer
 {
 	sf::CircleShape nodeCircle;
 	sf::CircleShape glowCircle;
-	sf::RectangleShape badgeRect;
 	sf::RectangleShape tooltipRect;
 	sf::Clock pulseClock;
 
@@ -98,7 +96,7 @@ class Renderer
 	bool treeStyleInitialized;
 	sf::Texture treeGlowTex;
 	sf::Sprite treeGlowSprite;
-	sf::Texture treeDiscTex[4]; // 0=green, 1=amber, 2=red, 3=blue
+	sf::Texture treeDiscTex[5]; // 0=green, 1=amber, 2=red, 3=blue, 4=skipped slate grey
 	sf::Sprite treeDiscSprite;
 	sf::VertexArray treeArcVA;
 	sf::VertexArray badgeShadowVA;
@@ -136,7 +134,7 @@ class Renderer
 	float niCachedW;
 	float niCachedH;
 	int niCachedActId;
-	string niCachedLabel;
+	std::string niCachedLabel;
 	bool niCachedHover;
 	bool niGeometryBuilt;
 
@@ -203,7 +201,7 @@ public:
 	void drawNotImplemented(sf::RenderWindow& window,
 		const sf::Font& font,
 		int actId,
-		const string& label,
+		const std::string& label,
 		float winW,
 		float winH,
 		bool backHovered,

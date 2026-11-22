@@ -3,7 +3,6 @@
 #include <string>
 #include "EventLog.h"
 #include "LayoutEngine.h"
-using namespace std;
 
 class AnimationController
 {
@@ -16,6 +15,7 @@ class AnimationController
 	float currentY[MAX_LAYOUT_NODES];
 	float targetX[MAX_LAYOUT_NODES];
 	float targetY[MAX_LAYOUT_NODES];
+	int nodeHighlightMode[MAX_LAYOUT_NODES];
 	int cachedCount;
 	bool hasDoubleRotationStage;
 
@@ -34,7 +34,11 @@ class AnimationController
 	int activeRotatePivotId;
 	int activeRotateType;
 	int activeAlertNodeId;
-	// removed: subtree highlight not implemented
+	int activeInsertNodeId;
+	int activeSwapNodeA;
+	int activeSwapNodeB;
+	int activeUpdatedNodeId;
+	int activeDuplicateNodeId;
 
 public:
 	AnimationController();
@@ -63,17 +67,24 @@ public:
 	int getTotalEvents() const;
 
 	bool getAnimatedPosition(int nodeId, float& outX, float& outY) const;
+	int getNodeHighlightMode(int nodeId) const;
 	int getActiveVisitNodeId() const;
 	int getActiveCompareNodeId() const;
 	int getActiveCompareResult() const;
 	int getActiveRotatePivotId() const;
 	int getActiveRotateType() const;
 	int getActiveAlertNodeId() const;
+	int getActiveInsertNodeId() const;
+	int getActiveSwapNodeA() const;
+	int getActiveSwapNodeB() const;
+	int getActiveUpdatedNodeId() const;
+	int getActiveDuplicateNodeId() const;
 
-	string formatEventDescription(const AVLTreeEvent* ev, const LayoutEngine& layout) const;
+	std::string formatEventDescription(const AVLTreeEvent* ev, const LayoutEngine& layout) const;
 
 private:
 	float computeEventProgress() const;
+	void clearTransientHighlights();
 	void applyEventStateUpTo(int index, const EventLog& log);
 	void updateInterpolatedPositions();
 	float easeInOutCubic(float t) const;
@@ -146,12 +157,13 @@ public:
 	int getActiveSwapA() const;
 	int getActiveSwapB() const;
 	float getSwapTween01() const;
+	bool isSwapAnimating() const;
 	int getActiveHeapifyIndex() const;
 	int getActiveExtractIndex() const;
 	int getActiveMarkSortedIndex() const;
 	bool isSortCompleteActive() const;
 
-	string formatEventDescription(const HeapEvent* ev) const;
+	std::string formatEventDescription(const HeapEvent* ev) const;
 
 private:
 	void rebuildDisplayStateAt(int eventIdx, const HeapEventLog& log);

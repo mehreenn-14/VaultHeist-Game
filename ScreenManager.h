@@ -38,7 +38,6 @@ public:
     void update(float dt);
     void draw(sf::RenderWindow& window);
 
-    // Only taking the window parameter
     void handleEvent(const sf::Event& event, const sf::RenderWindow& window);
 
     void setFadeColor(const sf::Color& color);
@@ -54,6 +53,7 @@ private:
     int     m_targetScreenId;
 
     int     m_fadePhase;
+    float   m_defaultFadeDuration;
     float   m_fadeDuration;
     float   m_fadeTimer;
     float   m_fadeAlpha;

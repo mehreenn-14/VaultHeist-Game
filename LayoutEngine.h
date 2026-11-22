@@ -3,7 +3,6 @@
 #include "avl.h"
 #include "heap.h"
 #include "TreeNode.h"
-using namespace std;
 
 const int MAX_LAYOUT_NODES = 512;
 
@@ -152,5 +151,6 @@ private:
 	void assignInorderPositions(AVLTree& tree, AVLNode* node, int parentId, int depth,
 		int& inorderCounter, float horizontalSpacing, float topY, float verticalSpacing, float radius);
 	void assignInorderPositionsTreeNode(TreeNode* node, int parentId, int depth,
-		int& inorderCounter, float horizontalSpacing, float topY, float verticalSpacing, float radius);
+		int& inorderCounter, float horizontalSpacing, float topY, float verticalSpacing, float radius,
+		int& outHeight, int& outSize);
 };

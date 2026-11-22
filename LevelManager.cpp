@@ -33,8 +33,16 @@ static bool jsonReadQuotedString(const string& content, int& pos, string& outStr
 		if (content[pos] == '\\' && pos + 1 < len)
 		{
 			pos++;
+			char esc = content[pos];
+			if (esc == 'n') outStr += '\n';
+			else if (esc == 't') outStr += '\t';
+			else if (esc == 'r') outStr += '\r';
+			else outStr += esc;
 		}
-		outStr += content[pos];
+		else
+		{
+			outStr += content[pos];
+		}
 		pos++;
 	}
 	if (pos < len && content[pos] == '"')
@@ -59,22 +67,71 @@ static bool jsonReadInteger(const string& content, int& pos, int& outVal)
 		neg = true;
 		pos++;
 	}
-	else if (content[pos] == '+')
-	{
-		pos++;
-	}
 	if (pos >= len || content[pos] < '0' || content[pos] > '9')
 	{
 		return false;
 	}
-	int val = 0;
+	int maximum = static_cast<int>((~0u) >> 1);
+	int minimum = -maximum - 1;
+	long long limit = neg ? (static_cast<long long>(maximum) + 1) : static_cast<long long>(maximum);
+	long long val = 0;
 	while (pos < len && content[pos] >= '0' && content[pos] <= '9')
 	{
-		val = val * 10 + (content[pos] - '0');
+		int digit = content[pos] - '0';
+		if (val > (limit - digit) / 10)
+		{
+			return false;
+		}
+		val = val * 10 + digit;
 		pos++;
 	}
-	outVal = neg ? -val : val;
+	if (neg && val == static_cast<long long>(maximum) + 1)
+		outVal = minimum;
+	else if (neg)
+		outVal = -static_cast<int>(val);
+	else
+		outVal = static_cast<int>(val);
 	return true;
+}
+
+static void jsonSkipValue(const string& content, int& pos)
+{
+	jsonSkipWhitespace(content, pos);
+	int len = static_cast<int>(content.length());
+	if (pos >= len) return;
+	if (content[pos] == '"')
+	{
+		string ignored;
+		jsonReadQuotedString(content, pos, ignored);
+		return;
+	}
+	if (content[pos] == '{' || content[pos] == '[')
+	{
+		char openCh = content[pos];
+		char closeCh = (openCh == '{') ? '}' : ']';
+		int depth = 1;
+		pos++;
+		while (pos < len && depth > 0)
+		{
+			if (content[pos] == '"')
+			{
+				string ignored;
+				jsonReadQuotedString(content, pos, ignored);
+				continue;
+			}
+			if (content[pos] == openCh) depth++;
+			else if (content[pos] == closeCh) depth--;
+			pos++;
+		}
+		return;
+	}
+	while (pos < len)
+	{
+		char c = content[pos];
+		if (c == ',' || c == '}' || c == ']' || c == ' ' || c == '\t' || c == '\r' || c == '\n')
+			break;
+		pos++;
+	}
 }
 
 LevelDefinition::LevelDefinition()
@@ -116,15 +173,30 @@ LevelManager::LevelManager()
 	undoCount = 0;
 	for (int i = 0; i < MAX_UNDO_HISTORY; i++)
 	{
+		undoBuffers[i][0] = '\0';
+		undoSubIndex[i] = 0;
+		undoStageIndex[i] = 0;
+		undoDoubleStep[i] = 0;
+		undoIdentifiedCase[i] = NONE;
 		undoHeapExtractedCount[i] = 0;
 	}
 
 	for (int i = 0; i < MAX_BADGE_TARGETS; i++)
 	{
 		act1ExpectedIds[i] = 0;
+		act1ReverseIds[i] = 0;
 		act1Tagged[i] = false;
 		act2PathNodeIds[i] = 0;
 		act2SkippedIds[i] = 0;
+	}
+	act1UsingReversePath = false;
+	act1OriginalKeyCount = 0;
+	act1TokenCount = 0;
+	for (int i = 0; i < MAX_STAGE_KEYS; i++)
+	{
+		act1OriginalKeys[i] = 0;
+		act1TokenKeys[i] = 0;
+		act1TokenPlaced[i] = false;
 	}
 	act1TotalSteps = 0;
 	act1Step = 0;
@@ -440,9 +512,20 @@ bool LevelManager::loadLevelFile(const char* fileName, bool append)
 						current.queryCount = qCount;
 					}
 				}
+				else
+				{
+					jsonSkipValue(content, pos);
+				}
 			}
 
-			if (hasId && levelCount < MAX_LEVEL_DEFS)
+			bool dupId = false;
+			for (int k = 0; k < levelCount; k++)
+			{
+				if (levels[k].levelId == current.levelId) { dupId = true; break; }
+			}
+			if (hasId && !dupId && current.stageCount > 0 &&
+				current.mode >= LEVEL_MODE_BADGES && current.mode <= LEVEL_MODE_BST_BOSS &&
+				levelCount < MAX_LEVEL_DEFS)
 			{
 				levels[levelCount] = current;
 				levelCount++;
@@ -466,13 +549,15 @@ void LevelManager::loadDefaultAct1Levels()
 	l11.name = "1.1 - The Patrol Route";
 	l11.objective = "Guards patrol the vault rooms. Click rooms in the exact order the patrol will visit them.";
 	l11.hint = "Preorder: Root-Left-Right. Inorder: Left-Root-Right. Postorder: Left-Right-Root. Level-order: Top-to-bottom.";
-	l11.stageCount = 3;
+	l11.stageCount = 4;
 	int s11a[7] = { 50, 30, 70, 20, 40, 60, 80 };
 	int s11b[7] = { 40, 20, 60, 10, 30, 50, 70 };
 	int s11c[7] = { 60, 30, 80, 15, 45, 75, 90 };
+	int s11d[7] = { 55, 25, 85, 12, 35, 65, 95 };
 	l11.stageKeyCounts[0] = 7; for (int i = 0; i < 7; i++) l11.stageKeys[0][i] = s11a[i];
 	l11.stageKeyCounts[1] = 7; for (int i = 0; i < 7; i++) l11.stageKeys[1][i] = s11b[i];
 	l11.stageKeyCounts[2] = 7; for (int i = 0; i < 7; i++) l11.stageKeys[2][i] = s11c[i];
+	l11.stageKeyCounts[3] = 7; for (int i = 0; i < 7; i++) l11.stageKeys[3][i] = s11d[i];
 	levels[levelCount++] = l11;
 
 	LevelDefinition l12;
@@ -505,7 +590,7 @@ void LevelManager::loadDefaultAct1Levels()
 	l14.stageCount = 1;
 	int s14[7] = { 50, 30, 70, 20, 40, 60, 80 };
 	l14.stageKeyCounts[0] = 7; for (int i = 0; i < 7; i++) l14.stageKeys[0][i] = s14[i];
-	l14.queryCount = 3; l14.queryK[0] = 20; l14.queryK[1] = 40; l14.queryK[2] = 80;
+	l14.queryCount = 2; l14.queryK[0] = 20; l14.queryK[1] = 40;
 	levels[levelCount++] = l14;
 
 	LevelDefinition l15;
@@ -802,16 +887,12 @@ int LevelManager::getNextLevelId() const
 		return -1;
 	}
 
-	// Walk the CAMPAIGN[] order (3.1 -> ... -> 3.5 -> ENDLESS; 4.1 -> 4.2 -> 4.3 -> 4.4 -> 4.5 -> -1)
-	for (int i = 0; i < CAMPAIGN_COUNT; i++)
+	// Dynamically walk loaded JSON campaign levels, skipping Endless Survival so Act 3 Boss advances to Act 4
+	for (int i = currentLevelIndex + 1; i < levelCount; i++)
 	{
-		if (CAMPAIGN[i].implemented && CAMPAIGN[i].levelId == def->levelId)
+		if (levels[i].mode != LEVEL_MODE_ENDLESS)
 		{
-			if (i + 1 < CAMPAIGN_COUNT && CAMPAIGN[i + 1].implemented)
-			{
-				return CAMPAIGN[i + 1].levelId;
-			}
-			return -1;
+			return levels[i].levelId;
 		}
 	}
 	return -1;
@@ -826,7 +907,7 @@ bool LevelManager::startLevelById(int levelId)
 			return startLevelByIndex(i);
 		}
 	}
-	return startLevelByIndex(0);
+	return false;
 }
 
 void LevelManager::scanUnbalancedNodes(AVLNode* node)
@@ -919,7 +1000,7 @@ void LevelManager::computePredictionForNextKey()
 		{
 			return;
 		}
-		nextKey = def->stageKeys[0][currentSubIndex];
+		nextKey = getNextPredictionKey();
 	}
 	else if (def->mode == LEVEL_MODE_ENDLESS)
 	{
@@ -1074,6 +1155,8 @@ int LevelManager::computeOptimalStepsForLevel(const LevelDefinition& def)
 		{
 			int sz = scratchTree->getSize(scratchTree->getRoot());
 			int kVal = def.queryK[q];
+			if (kVal < 1) kVal = 1;
+			if (kVal > sz) kVal = sz;
 			int smallestIdx = sz - kVal + 1;
 			scratchTree->resetStepCount();
 			scratchTree->kth(smallestIdx);
@@ -1092,10 +1175,16 @@ int LevelManager::computeOptimalStepsForLevel(const LevelDefinition& def)
 	}
 	else if (isAct1Mode(def.mode))
 	{
+		BinaryTree scratchBT;
+		scratchBT.setEventRecording(false);
 		if (def.mode == LEVEL_MODE_TRAVERSAL)
 		{
 			int total = 0;
-			for (int s = 0; s < def.stageCount; s++) total += def.stageKeyCounts[s];
+			for (int s = 0; s < def.stageCount; s++)
+			{
+				buildAct1TreeFromKeys(&scratchBT, def.stageKeys[s], def.stageKeyCounts[s]);
+				total += scratchBT.countNodes();
+			}
 			return total > 0 ? total : 7;
 		}
 		else if (def.mode == LEVEL_MODE_RECONSTRUCT)
@@ -1104,27 +1193,100 @@ int LevelManager::computeOptimalStepsForLevel(const LevelDefinition& def)
 		}
 		else if (def.mode == LEVEL_MODE_HEIGHT_DIAMETER)
 		{
-			return (def.stageKeyCounts[0] > 0 ? def.stageKeyCounts[0] : 7) + 1;
+			buildAct1TreeFromKeys(&scratchBT, def.stageKeys[0], def.stageKeyCounts[0]);
+			return scratchBT.countNodes() + 1;
 		}
 		else if (def.mode == LEVEL_MODE_LCA_PATH)
 		{
-			return 5;
+			buildAct1TreeFromKeys(&scratchBT, def.stageKeys[0], def.stageKeyCounts[0]);
+			int keyA = (def.queryCount >= 2) ? def.queryK[0] : 20;
+			int keyB = (def.queryCount >= 2) ? def.queryK[1] : 40;
+			TreeNode* lcaNode = scratchBT.findLCAByKey(keyA, keyB);
+			// Find nodes A and B by key via preorder
+			Nodearray pre;
+			scratchBT.getPreorder(pre, true);
+			TreeNode* nodeA = nullptr;
+			TreeNode* nodeB = nullptr;
+			for (int i = 0; i < pre.getsize(); i++)
+			{
+				TreeNode* n = scratchBT.findNodeById(pre.getid(i));
+				if (n != nullptr && n->key == keyA) nodeA = n;
+				if (n != nullptr && n->key == keyB) nodeB = n;
+			}
+			if (lcaNode != nullptr && nodeA != nullptr && nodeB != nullptr)
+			{
+				Nodearray pA = scratchBT.getPathTo(nodeA->id);
+				Nodearray pB = scratchBT.getPathTo(nodeB->id);
+				int lA = 0, lB = 0;
+				for (int i = 0; i < pA.getsize(); i++) if (pA.getid(i) == lcaNode->id) lA = i;
+				for (int i = 0; i < pB.getsize(); i++) if (pB.getid(i) == lcaNode->id) lB = i;
+				int pathNodes = (pA.getsize() - lA) + (pB.getsize() - lB - 1);
+				return 1 + pathNodes; // 1 LCA click + path nodes
+			}
+			return 4;
 		}
 		else if (def.mode == LEVEL_MODE_MIRROR)
 		{
-			int n = def.stageKeyCounts[0];
-			int internalNodes = n / 2;
-			return internalNodes > 0 ? internalNodes : 3;
+			buildAct1TreeFromKeys(&scratchBT, def.stageKeys[0], def.stageKeyCounts[0]);
+			Nodearray pre;
+			scratchBT.getPreorder(pre, true);
+			int internalNodes = 0;
+			for (int i = 0; i < pre.getsize(); i++)
+			{
+				TreeNode* n = scratchBT.findNodeById(pre.getid(i));
+				if (n != nullptr && (n->left != nullptr || n->right != nullptr))
+				{
+					internalNodes++;
+				}
+			}
+			return internalNodes > 0 ? internalNodes : 1;
 		}
 		return 6;
 	}
 	else if (isAct2Mode(def.mode))
 	{
-		if (def.mode == LEVEL_MODE_BST_SEARCH) return 9;
-		if (def.mode == LEVEL_MODE_BST_INSERT) return 10;
-		if (def.mode == LEVEL_MODE_BST_DELETE) return (def.queryCount > 0 ? def.queryCount : 3);
-		if (def.mode == LEVEL_MODE_BST_RANGE) return 6;
-		if (def.mode == LEVEL_MODE_BST_BOSS) return (def.stageKeyCounts[0] > 0 ? def.stageKeyCounts[0] : 7);
+		BST scratchBst;
+		scratchBst.setEventRecording(false);
+		for (int i = 0; i < def.stageKeyCounts[0]; i++)
+		{
+			scratchBst.insert(def.stageKeys[0][i]);
+		}
+		scratchBst.resetStepCount();
+		if (def.mode == LEVEL_MODE_BST_SEARCH || def.mode == LEVEL_MODE_BST_BOSS)
+		{
+			int total = 0;
+			for (int q = 0; q < def.queryCount; q++)
+			{
+				scratchBst.resetStepCount();
+				scratchBst.search(def.queryK[q]);
+				total += scratchBst.getStepCount();
+			}
+			return total > 0 ? total : 1;
+		}
+		else if (def.mode == LEVEL_MODE_BST_INSERT)
+		{
+			int total = 0;
+			for (int q = 0; q < def.queryCount; q++)
+			{
+				scratchBst.resetStepCount();
+				bool ok = scratchBst.insert(def.queryK[q]);
+				int s = scratchBst.getStepCount();
+				total += ok ? s : 1;
+			}
+			return total > 0 ? total : 1;
+		}
+		else if (def.mode == LEVEL_MODE_BST_DELETE)
+		{
+			return def.queryCount > 0 ? def.queryCount : 1;
+		}
+		else if (def.mode == LEVEL_MODE_BST_RANGE)
+		{
+			int lo = (def.queryCount >= 2) ? def.queryK[0] : 20;
+			int hi = (def.queryCount >= 2) ? def.queryK[1] : 65;
+			Nodearray res;
+			scratchBst.rangeQuery(lo, hi, res);
+			return res.getsize() > 0 ? res.getsize() : 1;
+		}
 		return 6;
 	}
 	else if (isHeapMode(def.mode))
@@ -1147,7 +1309,7 @@ int LevelManager::computeOptimalStepsForLevel(const LevelDefinition& def)
 			scratchHeap->clear();
 			scratchHeap->loadUnsortedArray(def.stageKeys[0], def.stageKeyCounts[0]);
 			scratchHeap->resetMetrics();
-			int targetExt = (def.queryCount > 0 && def.queryK[0] > 0) ? def.queryK[0] : 3;
+			int targetExt = (def.queryCount > 0 && def.queryK[0] > 0) ? def.queryK[0] : 4;
 			if (targetExt > def.stageKeyCounts[0]) targetExt = def.stageKeyCounts[0];
 			for (int e = 0; e < targetExt; e++)
 			{
@@ -1161,7 +1323,7 @@ int LevelManager::computeOptimalStepsForLevel(const LevelDefinition& def)
 			scratchHeap->loadUnsortedArray(def.stageKeys[0], def.stageKeyCounts[0]);
 			scratchHeap->resetMetrics();
 			scratchHeap->buildMaxHeap();
-			int targetExt = (def.queryCount > 0 && def.queryK[0] > 0) ? def.queryK[0] : 4;
+			int targetExt = (def.queryCount > 0 && def.queryK[0] > 0) ? def.queryK[0] : 5;
 			if (targetExt > def.stageKeyCounts[0]) targetExt = def.stageKeyCounts[0];
 			for (int e = 0; e < targetExt; e++)
 			{
@@ -1358,6 +1520,11 @@ bool LevelManager::startLevelByIndex(int index)
 
 	int optSteps = computeOptimalStepsForLevel(def);
 	scoreSystem.resetForLevel(optSteps);
+	if (def.mode == LEVEL_MODE_BST_BOSS)
+	{
+		// Level 2.5 Boss: tighter shrinking alarm capacity (manual §3.2)
+		scoreSystem.setAlarmCapacity(optSteps + 2);
+	}
 
 	currentStage = 0;
 	currentSubIndex = 0;
@@ -1408,7 +1575,7 @@ void LevelManager::pushUndoState()
 		captured = saveManager.captureSnapshot(*activeTree, undoBuffers[undoCount], SNAPSHOT_BUF_CAPACITY, len);
 	if (captured)
 	{
-		undoSubIndex[undoCount] = currentSubIndex;
+		undoSubIndex[undoCount] = isCurrentLevelAct2() ? act2QueryIndex : currentSubIndex;
 		undoStageIndex[undoCount] = currentStage;
 		undoDoubleStep[undoCount] = doubleRotStep;
 		undoIdentifiedCase[undoCount] = expectedDoubleCase;
@@ -1419,6 +1586,11 @@ void LevelManager::pushUndoState()
 
 bool LevelManager::undoLastAction()
 {
+	if (levelWon || levelFailed)
+	{
+		statusMessage = "Cannot undo after level end.";
+		return false;
+	}
 	if (undoCount <= 0)
 	{
 		statusMessage = "Nothing to undo.";
@@ -1436,6 +1608,7 @@ bool LevelManager::undoLastAction()
 			heapSelectedIndex = -1;
 			stageWaitingAdvance = false;
 			levelWon = false;
+			levelFailed = false;
 			heapSortCompletedBadge = false;
 			statusMessage = "Undid last heap action via snapshot.";
 			notifyTreeMutated();
@@ -1446,12 +1619,36 @@ bool LevelManager::undoLastAction()
 
 	if (isCurrentLevelAct1())
 	{
-		if (def != nullptr && def->mode == LEVEL_MODE_MIRROR && activeBinaryTree->restoreFromBuffer(undoBuffers[undoCount]))
+		if (def != nullptr && (def->mode == LEVEL_MODE_MIRROR || def->mode == LEVEL_MODE_RECONSTRUCT) &&
+			activeBinaryTree->restoreFromBuffer(undoBuffers[undoCount]))
 		{
 			currentStage = undoStageIndex[undoCount];
 			levelWon = false;
+			levelFailed = false;
 			stageWaitingAdvance = false;
-			statusMessage = "Undid last mirror swap via snapshot.";
+			if (def->mode == LEVEL_MODE_RECONSTRUCT)
+			{
+				Nodearray curIds;
+				bool wasRec = activeBinaryTree->getEventLog().isRecording();
+				activeBinaryTree->setEventRecording(false);
+				activeBinaryTree->getPreorder(curIds, true);
+				activeBinaryTree->setEventRecording(wasRec);
+				for (int i = 0; i < act1TokenCount; i++)
+				{
+					bool present = false;
+					for (int j = 0; j < curIds.getsize(); j++)
+					{
+						TreeNode* n = activeBinaryTree->findNodeById(curIds.getid(j));
+						if (n != nullptr && n->key == act1TokenKeys[i]) { present = true; break; }
+					}
+					act1TokenPlaced[i] = present;
+				}
+				statusMessage = "Undid last blueprint placement via snapshot.";
+			}
+			else
+			{
+				statusMessage = "Undid last mirror swap via snapshot.";
+			}
 			notifyTreeMutated();
 			return true;
 		}
@@ -1467,6 +1664,7 @@ bool LevelManager::undoLastAction()
 			currentStage = undoStageIndex[undoCount];
 			act2QueryIndex = undoSubIndex[undoCount];
 			levelWon = false;
+			levelFailed = false;
 			stageWaitingAdvance = false;
 			setupAct2Wave(act2QueryIndex);
 			statusMessage = "Undid last BST action via snapshot.";
@@ -1478,10 +1676,26 @@ bool LevelManager::undoLastAction()
 		return true;
 	}
 
+	if (def != nullptr && def->mode == LEVEL_MODE_DOUBLE_ROT &&
+		saveManager.restoreSnapshotUnchecked(*activeTree, undoBuffers[undoCount]))
+	{
+		currentStage = undoStageIndex[undoCount];
+		stageWaitingAdvance = false;
+		levelWon = false;
+		levelFailed = false;
+		computeDoubleRotationPlan();
+		doubleRotStep = undoDoubleStep[undoCount];
+		expectedDoubleCase = undoIdentifiedCase[undoCount];
+		statusMessage = "Undid last rotation; step " + to_string(doubleRotStep + 1) + " restored.";
+		notifyTreeMutated();
+		return true;
+	}
+
 	if (def != nullptr && (def->mode == LEVEL_MODE_SINGLE_ROT || def->mode == LEVEL_MODE_DOUBLE_ROT || def->mode == LEVEL_MODE_BADGES))
 	{
-		// In manual repair / unbalanced levels, re-setup the stage so unbalanced state is restored cleanly
 		setupStage(undoStageIndex[undoCount]);
+		levelWon = false;
+		levelFailed = false;
 		statusMessage = "Undid last action; stage restored.";
 		return true;
 	}
@@ -1492,9 +1706,16 @@ bool LevelManager::undoLastAction()
 		currentStage = undoStageIndex[undoCount];
 		doubleRotStep = undoDoubleStep[undoCount];
 		expectedDoubleCase = undoIdentifiedCase[undoCount];
-		if (def != nullptr && def->mode == LEVEL_MODE_PREDICT)
+		stageWaitingAdvance = false;
+		levelWon = false;
+		levelFailed = false;
+		if (def != nullptr && (def->mode == LEVEL_MODE_PREDICT || def->mode == LEVEL_MODE_ENDLESS))
 		{
 			computePredictionForNextKey();
+		}
+		else if (def != nullptr && def->mode == LEVEL_MODE_BOSS_OS)
+		{
+			setupBossQuery(currentSubIndex);
 		}
 		statusMessage = "Undid last action via tree snapshot.";
 		notifyTreeMutated();
@@ -1510,7 +1731,7 @@ bool LevelManager::canUndo() const
 
 bool LevelManager::handleNodeClick(int nodeId)
 {
-	if (levelWon || levelFailed)
+	if (levelWon || levelFailed || stageWaitingAdvance)
 	{
 		return false;
 	}
@@ -1520,6 +1741,8 @@ bool LevelManager::handleNodeClick(int nodeId)
 	{
 		return false;
 	}
+
+	duplicateRejected = false;
 
 	if (isAct1Mode(def->mode))
 	{
@@ -1535,6 +1758,12 @@ bool LevelManager::handleNodeClick(int nodeId)
 				scoreSystem.addSteps(1);
 				scoreSystem.addBonus(15);
 				activeBinaryTree->recordVisit(nodeId);
+				if (scoreSystem.isAlarmFull())
+				{
+					levelFailed = true;
+					statusMessage = "ALARM FULL! Guards locked down the patrol wing.";
+					return true;
+				}
 				if (act1Step >= act1TotalSteps)
 				{
 					if (currentStage + 1 < def->stageCount)
@@ -1554,12 +1783,15 @@ bool LevelManager::handleNodeClick(int nodeId)
 					statusMessage = "Correct room [" + to_string(clicked->key) + "] (" +
 						to_string(act1Step) + "/" + to_string(act1TotalSteps) + "). Click next room in traversal!";
 				}
-				if (scoreSystem.isAlarmFull() && !levelWon) levelFailed = true;
 				return true;
 			}
 			scoreSystem.applyWrongClickPenalty();
 			statusMessage = "Wrong patrol room (+1 Alarm)! Follow the current traversal order.";
-			if (scoreSystem.isAlarmFull()) levelFailed = true;
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Patrol sweep failed.";
+			}
 			return false;
 		}
 		else if (def->mode == LEVEL_MODE_HEIGHT_DIAMETER)
@@ -1587,7 +1819,11 @@ bool LevelManager::handleNodeClick(int nodeId)
 			{
 				scoreSystem.applyWrongClickPenalty();
 				statusMessage = "Bottom-up order (+1 Alarm)! Verify children of [" + to_string(clicked->key) + "] first.";
-				if (scoreSystem.isAlarmFull()) levelFailed = true;
+				if (scoreSystem.isAlarmFull())
+				{
+					levelFailed = true;
+					statusMessage = "ALARM FULL! Failed bottom-up height check.";
+				}
 				return false;
 			}
 			act1Tagged[idx] = true;
@@ -1596,6 +1832,12 @@ bool LevelManager::handleNodeClick(int nodeId)
 			scoreSystem.addBonus(15);
 			activeBinaryTree->recordVisit(nodeId);
 			int h = TreeNode::height(clicked);
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Guards locked down the vault wing.";
+				return true;
+			}
 			if (act1Step >= act1TotalSteps)
 			{
 				act1HeightsDone = true;
@@ -1607,7 +1849,6 @@ bool LevelManager::handleNodeClick(int nodeId)
 				statusMessage = "Verified room [" + to_string(clicked->key) + "] height = " + to_string(h) +
 					" (" + to_string(act1Step) + "/" + to_string(act1TotalSteps) + ").";
 			}
-			if (scoreSystem.isAlarmFull()) levelFailed = true;
 			return true;
 		}
 		else if (def->mode == LEVEL_MODE_LCA_PATH)
@@ -1620,25 +1861,61 @@ bool LevelManager::handleNodeClick(int nodeId)
 					scoreSystem.addSteps(1);
 					scoreSystem.addBonus(35);
 					activeBinaryTree->recordVisit(nodeId);
+					if (scoreSystem.isAlarmFull())
+					{
+						levelFailed = true;
+						statusMessage = "ALARM FULL! Guards locked down the escape wing.";
+						return true;
+					}
 					statusMessage = "Correct LCA = room [" + to_string(clicked->key) +
-						"]! Now trace the path between the two target rooms (or click Auto-Step).";
-					if (scoreSystem.isAlarmFull()) levelFailed = true;
+						"]! Now trace the path between the two target rooms (either direction, or Auto-Step).";
 					return true;
 				}
 				scoreSystem.applyWrongClickPenalty();
 				statusMessage = "Not the LCA (+1 Alarm)! Find the lowest meeting room for the two gold-ringed rooms.";
-				if (scoreSystem.isAlarmFull()) levelFailed = true;
+				if (scoreSystem.isAlarmFull())
+				{
+					levelFailed = true;
+					statusMessage = "ALARM FULL! Failed to locate LCA in time.";
+				}
 				return false;
 			}
 			else
 			{
-				if (act1Step < act1TotalSteps && act1ExpectedIds[act1Step] == nodeId)
+				bool matchForward = (act1Step < act1TotalSteps && act1ExpectedIds[act1Step] == nodeId);
+				bool matchReverse = (act1Step < act1TotalSteps && act1ReverseIds[act1Step] == nodeId);
+				bool validStep = false;
+				if (act1Step == 0)
+				{
+					if (matchForward)
+					{
+						act1UsingReversePath = false;
+						validStep = true;
+					}
+					else if (matchReverse)
+					{
+						act1UsingReversePath = true;
+						validStep = true;
+					}
+				}
+				else
+				{
+					validStep = act1UsingReversePath ? matchReverse : matchForward;
+				}
+
+				if (validStep)
 				{
 					act1Tagged[act1Step] = true;
 					act1Step++;
 					scoreSystem.addSteps(1);
 					scoreSystem.addBonus(15);
 					activeBinaryTree->recordVisit(nodeId);
+					if (scoreSystem.isAlarmFull())
+					{
+						levelFailed = true;
+						statusMessage = "ALARM FULL! Guards cut off the escape route.";
+						return true;
+					}
 					if (act1Step >= act1TotalSteps)
 					{
 						levelWon = true;
@@ -1648,12 +1925,15 @@ bool LevelManager::handleNodeClick(int nodeId)
 					{
 						statusMessage = "Path step " + to_string(act1Step) + "/" + to_string(act1TotalSteps) + " traced!";
 					}
-					if (scoreSystem.isAlarmFull() && !levelWon) levelFailed = true;
 					return true;
 				}
 				scoreSystem.applyWrongClickPenalty();
-				statusMessage = "Wrong path room (+1 Alarm)! Follow the escape route from target A through LCA to target B.";
-				if (scoreSystem.isAlarmFull()) levelFailed = true;
+				statusMessage = "Wrong path room (+1 Alarm)! Follow the escape route between the two gold-ringed rooms via LCA.";
+				if (scoreSystem.isAlarmFull())
+				{
+					levelFailed = true;
+					statusMessage = "ALARM FULL! Escape route failed.";
+				}
 				return false;
 			}
 		}
@@ -1673,10 +1953,19 @@ bool LevelManager::handleNodeClick(int nodeId)
 			activeBinaryTree->logEvent(EVENT_SWAP_VALUE,
 				clicked->left ? clicked->left->id : 0,
 				clicked->right ? clicked->right->id : 0,
-				clicked->id);
+				clicked->id,
+				EVENT_SIDE_ROOT,
+				clicked->key,
+				clicked->left ? clicked->left->key : 0,
+				clicked->right ? clicked->right->key : 0);
 			activeBinaryTree->logEvent(EVENT_DONE, clicked->id, 0, 0, EVENT_SIDE_ROOT, clicked->key, 1, 0, activeBinaryTree->countNodes());
 			scoreSystem.addSteps(1);
-			if (TreeNode::isSameTree(activeBinaryTree->getRoot(), expectedBinaryTree->getRoot()))
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Mirror heist failed.";
+			}
+			else if (TreeNode::isSameTree(activeBinaryTree->getRoot(), expectedBinaryTree->getRoot()))
 			{
 				scoreSystem.addBonus(50);
 				levelWon = true;
@@ -1686,7 +1975,6 @@ bool LevelManager::handleNodeClick(int nodeId)
 			{
 				statusMessage = "Swapped children of room [" + to_string(clicked->key) + "]. Keep mirroring remaining nodes!";
 			}
-			if (scoreSystem.isAlarmFull() && !levelWon) levelFailed = true;
 			notifyTreeMutated();
 			return true;
 		}
@@ -1705,6 +1993,12 @@ bool LevelManager::handleNodeClick(int nodeId)
 				act2PathStep++;
 				scoreSystem.addSteps(1);
 				activeBST->recordVisit(nodeId);
+				if (scoreSystem.isAlarmFull())
+				{
+					levelFailed = true;
+					statusMessage = "ALARM FULL! Guards locked down the BST corridor.";
+					return true;
+				}
 				if (act2PathStep >= act2PathLength)
 				{
 					scoreSystem.addBonus(35);
@@ -1725,12 +2019,15 @@ bool LevelManager::handleNodeClick(int nodeId)
 				{
 					statusMessage = "Visited room [" + to_string(clicked->key) + "]. Select the next room for target [" + to_string(act2TargetKey) + "].";
 				}
-				if (scoreSystem.isAlarmFull() && !levelWon) levelFailed = true;
 				return true;
 			}
 			scoreSystem.applyWrongClickPenalty();
 			statusMessage = "Wrong branch (+1 Alarm)! Smaller keys go left, larger go right (target = " + to_string(act2TargetKey) + ").";
-			if (scoreSystem.isAlarmFull()) levelFailed = true;
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Too many wrong BST turns.";
+			}
 			return false;
 		}
 		else if (def->mode == LEVEL_MODE_BST_INSERT)
@@ -1751,13 +2048,23 @@ bool LevelManager::handleNodeClick(int nodeId)
 				{
 					act2PathStep++;
 					scoreSystem.addSteps(1);
+					if (scoreSystem.isAlarmFull())
+					{
+						levelFailed = true;
+						statusMessage = "ALARM FULL! Guards locked down the stash vault.";
+						return true;
+					}
 					if (act2PathStep >= act2PathLength) return handleAct2RejectDuplicate();
 					statusMessage = "Visited room [" + to_string(clicked->key) + "] for incoming key [" + to_string(act2TargetKey) + "].";
 					return true;
 				}
 				scoreSystem.applyWrongClickPenalty();
 				statusMessage = "Key " + to_string(act2TargetKey) + " is a DUPLICATE! Click it or press [Reject Duplicate].";
-				if (scoreSystem.isAlarmFull()) levelFailed = true;
+				if (scoreSystem.isAlarmFull())
+				{
+					levelFailed = true;
+					statusMessage = "ALARM FULL! Failed duplicate detection.";
+				}
 				return false;
 			}
 
@@ -1765,6 +2072,12 @@ bool LevelManager::handleNodeClick(int nodeId)
 			{
 				act2PathStep++;
 				scoreSystem.addSteps(1);
+				if (scoreSystem.isAlarmFull())
+				{
+					levelFailed = true;
+					statusMessage = "ALARM FULL! Guards locked down the stash vault.";
+					return true;
+				}
 				if (act2PathStep >= act2PathLength)
 				{
 					pushUndoState();
@@ -1787,12 +2100,15 @@ bool LevelManager::handleNodeClick(int nodeId)
 				{
 					statusMessage = "Visited room [" + to_string(clicked->key) + "]. Select the next room for incoming key [" + to_string(act2TargetKey) + "].";
 				}
-				if (scoreSystem.isAlarmFull() && !levelWon) levelFailed = true;
 				return true;
 			}
 			scoreSystem.applyWrongClickPenalty();
 			statusMessage = "Wrong insert branch (+1 Alarm)! Navigate from root to the leaf slot for " + to_string(act2TargetKey) + ".";
-			if (scoreSystem.isAlarmFull()) levelFailed = true;
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Too many wrong insert branches.";
+			}
 			return false;
 		}
 		else if (def->mode == LEVEL_MODE_BST_DELETE)
@@ -1807,7 +2123,11 @@ bool LevelManager::handleNodeClick(int nodeId)
 				scoreSystem.applyWrongClickPenalty();
 				statusMessage = "Pruned subtree (+1 Alarm)! Room [" + to_string(clicked->key) + "] is outside [" +
 					to_string(act2RangeLo) + ", " + to_string(act2RangeHi) + "] — skip greyed subtrees!";
-				if (scoreSystem.isAlarmFull()) levelFailed = true;
+				if (scoreSystem.isAlarmFull())
+				{
+					levelFailed = true;
+					statusMessage = "ALARM FULL! Entered too many pruned subtrees.";
+				}
 				return false;
 			}
 			for (int i = 0; i < act1TotalSteps; i++)
@@ -1824,6 +2144,12 @@ bool LevelManager::handleNodeClick(int nodeId)
 					scoreSystem.addSteps(1);
 					scoreSystem.addBonus(20);
 					activeBST->recordVisit(nodeId);
+					if (scoreSystem.isAlarmFull())
+					{
+						levelFailed = true;
+						statusMessage = "ALARM FULL! Range raid cut short.";
+						return true;
+					}
 					if (act1Step >= act1TotalSteps)
 					{
 						scoreSystem.addBonus(act2SkippedCount * 15);
@@ -1836,14 +2162,17 @@ bool LevelManager::handleNodeClick(int nodeId)
 						statusMessage = "Raided [" + to_string(clicked->key) + "] (" +
 							to_string(act1Step) + "/" + to_string(act1TotalSteps) + " in range).";
 					}
-					if (scoreSystem.isAlarmFull() && !levelWon) levelFailed = true;
 					return true;
 				}
 			}
 			scoreSystem.applyWrongClickPenalty();
 			statusMessage = "Room [" + to_string(clicked->key) + "] is outside [" +
 				to_string(act2RangeLo) + ", " + to_string(act2RangeHi) + "] (+1 Alarm)!";
-			if (scoreSystem.isAlarmFull()) levelFailed = true;
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Too many out-of-range clicks.";
+			}
 			return false;
 		}
 		return true;
@@ -1874,7 +2203,7 @@ bool LevelManager::handleNodeClick(int nodeId)
 					to_string(activeTree->balanceFactor(clicked)) + " (" +
 					to_string(unbalancedFoundCount) + "/" + to_string(unbalancedTotal) + " found).";
 
-				if (scoreSystem.isAlarmFull() && unbalancedFoundCount < unbalancedTotal)
+				if (scoreSystem.isAlarmFull())
 				{
 					levelFailed = true;
 					statusMessage = "ALARM FULL! Guards locked down the wing.";
@@ -1904,7 +2233,14 @@ bool LevelManager::handleNodeClick(int nodeId)
 		if (bossPathStep < bossPathLength && bossPathNodeIds[bossPathStep] == nodeId)
 		{
 			scoreSystem.addSteps(1);
+			activeTree->recordVisit(nodeId);
 			bossPathStep++;
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! The Boss caught you before you escaped.";
+				return true;
+			}
 			if (bossPathStep >= bossPathLength)
 			{
 				scoreSystem.addBonus(50);
@@ -1917,6 +2253,7 @@ bool LevelManager::handleNodeClick(int nodeId)
 				else
 				{
 					// Boss modifies vault between rounds and validates subtree sizes after rotations!
+					pushUndoState();
 					notifyTreeWillMutate();
 					if (currentSubIndex == 1)
 					{
@@ -1929,6 +2266,10 @@ bool LevelManager::handleNodeClick(int nodeId)
 					}
 					bossSizeCheckPassed = activeTree->validateSizes() && activeTree->isValid();
 					setupBossQuery(currentSubIndex);
+					if (!bossSizeCheckPassed)
+					{
+						statusMessage = "[SIZE INVARIANT WARNING] " + statusMessage;
+					}
 					notifyTreeMutated();
 				}
 			}
@@ -1936,11 +2277,6 @@ bool LevelManager::handleNodeClick(int nodeId)
 			{
 				statusMessage = "Entered room [" + to_string(clicked->key) + "] (left size = " +
 					to_string(activeTree->getSize(clicked->leftAVL())) + "). Choose the next branch on the O(log n) path.";
-			}
-			if (scoreSystem.isAlarmFull() && !levelWon)
-			{
-				levelFailed = true;
-				statusMessage = "ALARM FULL! The Boss caught you before you escaped.";
 			}
 			return true;
 		}
@@ -1973,6 +2309,13 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 	{
 		return false;
 	}
+
+	if (isAct1Mode(def->mode) || isAct2Mode(def->mode) || isHeapMode(def->mode))
+	{
+		return false;
+	}
+
+	duplicateRejected = false;
 
 	AVLNode* pivot = activeTree->findNodeById(pivotId);
 	if (pivot == nullptr)
@@ -2010,7 +2353,12 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 		scoreSystem.addSteps(1);
 		scoreSystem.addBonus(30);
 
-		if (activeTree->isBalanced() && activeTree->isValid())
+		if (scoreSystem.isAlarmFull())
+		{
+			levelFailed = true;
+			statusMessage = "ALARM FULL! Guards locked down the vault wing.";
+		}
+		else if (activeTree->isBalanced() && activeTree->isValid())
 		{
 			if (currentStage + 1 < def->stageCount)
 			{
@@ -2024,10 +2372,6 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 				statusMessage = "All LL and RR single rotations mastered! Level 3.2 Complete!";
 			}
 		}
-		if (scoreSystem.isAlarmFull() && !levelWon)
-		{
-			levelFailed = true;
-		}
 		notifyTreeMutated();
 		return true;
 	}
@@ -2037,7 +2381,11 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 		{
 			scoreSystem.applyWrongRotationPenalty();
 			statusMessage = "STEP 1 FIRST: Click [Identify LR] or [Identify RL] on the operation panel (+2 Alarm)!";
-			if (scoreSystem.isAlarmFull()) levelFailed = true;
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Identify LR/RL before rotating.";
+			}
 			return false;
 		}
 		else if (doubleRotStep == 1)
@@ -2049,7 +2397,11 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 				statusMessage = "Wrong 1st rotation (+2 Alarm, -50 pts)! Select room " +
 					(p1 != nullptr ? to_string(p1->key) : "?") + " and click Rotate " +
 					string(firstRotLeft ? "Left" : "Right") + ".";
-				if (scoreSystem.isAlarmFull()) levelFailed = true;
+				if (scoreSystem.isAlarmFull())
+				{
+					levelFailed = true;
+					statusMessage = "ALARM FULL! Too many wrong rotation attempts.";
+				}
 				return false;
 			}
 
@@ -2062,7 +2414,11 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 			statusMessage = "1st rotation complete! Step 3: Select room " +
 				(p2 != nullptr ? to_string(p2->key) : "?") + " and click Rotate " +
 				string(secondRotLeft ? "Left" : "Right") + ".";
-			if (scoreSystem.isAlarmFull()) levelFailed = true;
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Guards locked down the vault wing.";
+			}
 			notifyTreeMutated();
 			return true;
 		}
@@ -2075,7 +2431,11 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 				statusMessage = "Wrong 2nd rotation (+2 Alarm, -50 pts)! Select room " +
 					(p2 != nullptr ? to_string(p2->key) : "?") + " and click Rotate " +
 					string(secondRotLeft ? "Left" : "Right") + ".";
-				if (scoreSystem.isAlarmFull()) levelFailed = true;
+				if (scoreSystem.isAlarmFull())
+				{
+					levelFailed = true;
+					statusMessage = "ALARM FULL! Too many wrong rotation attempts.";
+				}
 				return false;
 			}
 
@@ -2085,7 +2445,12 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 			scoreSystem.addSteps(1);
 			scoreSystem.addBonus(40);
 
-			if (activeTree->isBalanced() && activeTree->isValid())
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Guards locked down the vault wing.";
+			}
+			else if (activeTree->isBalanced() && activeTree->isValid())
 			{
 				if (currentStage + 1 < def->stageCount)
 				{
@@ -2099,22 +2464,31 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 					statusMessage = "All LR and RL double rotations mastered! Level 3.3 Complete!";
 				}
 			}
-			if (scoreSystem.isAlarmFull() && !levelWon)
-			{
-				levelFailed = true;
-			}
 			notifyTreeMutated();
 			return true;
 		}
 	}
 
-	// General manual rotation in Sandbox / Endless
+	// General manual rotation in Endless / Sandbox
 	pushUndoState();
 	notifyTreeWillMutate();
 	bool ok = activeTree->rotateAtNode(pivotId, rotateLeftDir);
 	if (ok)
 	{
 		statusMessage = "Rotated " + string(rotateLeftDir ? "Left" : "Right") + " at node " + to_string(pivot->key) + ".";
+		if (def->mode == LEVEL_MODE_ENDLESS)
+		{
+			if (!activeTree->isValid())
+			{
+				levelFailed = true;
+				saveEndlessRunToLeaderboard();
+				statusMessage = "ENDLESS RUN ENDED! Manual rotation broke AVL balance. Score saved!";
+			}
+			else
+			{
+				computePredictionForNextKey();
+			}
+		}
 	}
 	notifyTreeMutated();
 	return ok;
@@ -2122,7 +2496,7 @@ bool LevelManager::handleManualRotation(int pivotId, bool rotateLeftDir)
 
 bool LevelManager::handleCaseIdentification(int rotationCaseCode)
 {
-	if (levelWon || levelFailed)
+	if (levelWon || levelFailed || stageWaitingAdvance)
 	{
 		return false;
 	}
@@ -2155,14 +2529,137 @@ bool LevelManager::handleCaseIdentification(int rotationCaseCode)
 		if (scoreSystem.isAlarmFull())
 		{
 			levelFailed = true;
+			statusMessage = "ALARM FULL! Too many wrong case identifications.";
 		}
 		return false;
 	}
 }
 
+static bool avlContainsNoLog(const AVLNode* root, int key)
+{
+	const AVLNode* cur = root;
+	while (cur != nullptr)
+	{
+		if (cur->key == key) return true;
+		cur = (key < cur->key) ? cur->leftAVL() : cur->rightAVL();
+	}
+	return false;
+}
+
+static int avlKthKeyNoLog(const AVLNode* root, int k)
+{
+	const AVLNode* cur = root;
+	int rem = k;
+	while (cur != nullptr)
+	{
+		int leftSz = (cur->leftAVL() != nullptr) ? cur->leftAVL()->size : 0;
+		if (rem == leftSz + 1) return cur->key;
+		if (rem <= leftSz)
+		{
+			cur = cur->leftAVL();
+		}
+		else
+		{
+			rem -= (leftSz + 1);
+			cur = cur->rightAVL();
+		}
+	}
+	return 50;
+}
+
+bool LevelManager::executeEndlessOperation(int predictedRotationCode, bool timedOut)
+{
+	int actualExpected = expectedPredictionRot;
+	duplicateRejected = false;
+	notifyTreeWillMutate();
+	activeTree->resetStepCount();
+	bool endlessDeleteMissing = false;
+	if (endlessNextIsDelete)
+	{
+		bool removed = activeTree->remove(endlessNextKey);
+		if (!removed)
+		{
+			endlessDeleteMissing = true;
+			cerr << "[LevelManager] Warning: Endless delete key " << endlessNextKey << " was not found." << endl;
+		}
+	}
+	else
+	{
+		if (!activeTree->insert(endlessNextKey))
+		{
+			duplicateRejected = true;
+			lastRejectedKey = endlessNextKey;
+		}
+	}
+
+	endlessOpsCompleted++;
+	endlessOpTimer = 0.0f;
+	if (endlessOpInterval > 1.4f && endlessOpsCompleted % 3 == 0)
+	{
+		endlessOpInterval -= 0.25f;
+	}
+
+	bool correct = (!timedOut && predictedRotationCode == actualExpected);
+	if (timedOut)
+	{
+		scoreSystem.addSteps(1);
+		statusMessage = "TIME EXPIRED (+1 Alarm)! Auto-executed op #" + to_string(endlessOpsCompleted) +
+			" (" + activeTree->rotationName(actualExpected) + "). ";
+	}
+	else if (endlessDeleteMissing)
+	{
+		statusMessage = "Key " + to_string(endlessNextKey) + " not found; nothing removed. ";
+	}
+	else if (correct)
+	{
+		scoreSystem.addBonus(35);
+		statusMessage = "SURVIVAL OP #" + to_string(endlessOpsCompleted) + " (" +
+			activeTree->rotationName(actualExpected) + ") PREDICTED! ";
+	}
+	else
+	{
+		scoreSystem.applyWrongRotationPenalty();
+		statusMessage = "MISSED PREDICTION (was " + activeTree->rotationName(actualExpected) +
+			", +2 Alarm)! ";
+	}
+
+	if (!activeTree->isValid() || scoreSystem.isAlarmFull())
+	{
+		levelFailed = true;
+		saveEndlessRunToLeaderboard();
+		statusMessage = "ENDLESS RUN ENDED! Survived " + to_string(static_cast<int>(endlessElapsedSeconds)) +
+			"s (" + to_string(endlessOpsCompleted) + " ops). Score saved to Leaderboard!";
+		notifyTreeMutated();
+		return false;
+	}
+
+	// Pick next endless operation without mutating logs or allocating snapshot buffers
+	int treeSz = activeTree->getSize(activeTree->getRoot());
+	endlessNextIsDelete = (treeSz > 6 && (rand() % 100) < 35);
+	if (endlessNextIsDelete)
+	{
+		int pickIdx = (rand() % treeSz) + 1;
+		endlessNextKey = avlKthKeyNoLog(activeTree->getRoot(), pickIdx);
+	}
+	else
+	{
+		int candidate = 5 + (rand() % 90);
+		for (int attempt = 0; attempt < 16; attempt++)
+		{
+			if (!avlContainsNoLog(activeTree->getRoot(), candidate)) break;
+			candidate = 5 + (rand() % 90);
+		}
+		endlessNextKey = candidate;
+	}
+	computePredictionForNextKey();
+	statusMessage += string("Next: ") + (endlessNextIsDelete ? "DELETE " : "INSERT ") + to_string(endlessNextKey);
+	notifyTreeMutated();
+	return correct;
+}
+
 bool LevelManager::handleRotationPrediction(int predictedRotationCode)
 {
-	if (levelWon || levelFailed)
+	if (levelWon || levelFailed || stageWaitingAdvance)
 	{
 		return false;
 	}
@@ -2171,6 +2668,8 @@ bool LevelManager::handleRotationPrediction(int predictedRotationCode)
 	{
 		return false;
 	}
+
+	duplicateRejected = false;
 
 	if (def->mode == LEVEL_MODE_PREDICT)
 	{
@@ -2208,7 +2707,7 @@ bool LevelManager::handleRotationPrediction(int predictedRotationCode)
 		}
 
 		currentSubIndex++;
-		if (scoreSystem.isAlarmFull() && currentSubIndex < def->stageKeyCounts[0])
+		if (scoreSystem.isAlarmFull())
 		{
 			levelFailed = true;
 			statusMessage = "ALARM FULL! Prediction heist failed.";
@@ -2218,15 +2717,8 @@ bool LevelManager::handleRotationPrediction(int predictedRotationCode)
 
 		if (currentSubIndex >= def->stageKeyCounts[0])
 		{
-			if (!scoreSystem.isAlarmFull())
-			{
-				levelWon = true;
-				statusMessage = "All vault insertions and rotations predicted! Level Complete!";
-			}
-			else
-			{
-				levelFailed = true;
-			}
+			levelWon = true;
+			statusMessage = "All vault insertions and rotations predicted! Level Complete!";
 		}
 		else
 		{
@@ -2238,87 +2730,7 @@ bool LevelManager::handleRotationPrediction(int predictedRotationCode)
 	}
 	else if (def->mode == LEVEL_MODE_ENDLESS)
 	{
-		int actualExpected = expectedPredictionRot;
-		notifyTreeWillMutate();
-		activeTree->resetStepCount();
-		bool endlessDeleteMissing = false;
-		if (endlessNextIsDelete)
-		{
-			bool removed = activeTree->remove(endlessNextKey);
-			if (!removed)
-			{
-				endlessDeleteMissing = true;
-				cerr << "[LevelManager] Warning: Endless delete key " << endlessNextKey << " was not found." << endl;
-			}
-		}
-		else
-		{
-			if (!activeTree->insert(endlessNextKey))
-			{
-				duplicateRejected = true;
-				lastRejectedKey = endlessNextKey;
-			}
-		}
-
-		endlessOpsCompleted++;
-		endlessOpTimer = 0.0f;
-		if (endlessOpInterval > 1.4f && endlessOpsCompleted % 3 == 0)
-		{
-			endlessOpInterval -= 0.25f;
-		}
-
-		bool correct = (predictedRotationCode == actualExpected);
-		if (endlessDeleteMissing)
-		{
-			statusMessage = "Key " + to_string(endlessNextKey) + " not found; nothing removed. ";
-		}
-		else if (correct)
-		{
-			scoreSystem.addBonus(35);
-			statusMessage = "SURVIVAL OP #" + to_string(endlessOpsCompleted) + " (" +
-				activeTree->rotationName(actualExpected) + ") PREDICTED! ";
-		}
-		else
-		{
-			scoreSystem.applyWrongRotationPenalty();
-			statusMessage = "MISSED PREDICTION (was " + activeTree->rotationName(actualExpected) +
-				", +2 Alarm)! ";
-		}
-
-		if (!activeTree->isValid() || scoreSystem.isAlarmFull())
-		{
-			levelFailed = true;
-			saveEndlessRunToLeaderboard();
-			statusMessage = "ENDLESS RUN ENDED! Survived " + to_string(static_cast<int>(endlessElapsedSeconds)) +
-				"s (" + to_string(endlessOpsCompleted) + " ops). Score saved to Leaderboard!";
-			notifyTreeMutated();
-			return false;
-		}
-
-		// Pick next endless operation
-		int treeSz = activeTree->getSize(activeTree->getRoot());
-		endlessNextIsDelete = (treeSz > 6 && (rand() % 100) < 35);
-		if (endlessNextIsDelete)
-		{
-			int pickIdx = (rand() % treeSz) + 1;
-			scratchTree->setEventRecording(false);
-			char snap[SNAPSHOT_BUF_CAPACITY];
-			int len = 0;
-			if (saveManager.captureSnapshot(*activeTree, snap, SNAPSHOT_BUF_CAPACITY, len) &&
-				saveManager.restoreSnapshot(*scratchTree, snap))
-			{
-				AVLNode* target = scratchTree->kth(pickIdx);
-				endlessNextKey = (target != nullptr) ? target->key : 50;
-			}
-		}
-		else
-		{
-			endlessNextKey = 5 + (rand() % 90);
-		}
-		computePredictionForNextKey();
-		statusMessage += string("Next: ") + (endlessNextIsDelete ? "DELETE " : "INSERT ") + to_string(endlessNextKey);
-		notifyTreeMutated();
-		return correct;
+		return executeEndlessOperation(predictedRotationCode, false);
 	}
 
 	return false;
@@ -2326,7 +2738,7 @@ bool LevelManager::handleRotationPrediction(int predictedRotationCode)
 
 bool LevelManager::handleBossKthAutoStep()
 {
-	if (levelWon || levelFailed)
+	if (levelWon || levelFailed || stageWaitingAdvance)
 	{
 		return false;
 	}
@@ -2454,10 +2866,9 @@ void LevelManager::updateEndless(float dt)
 	endlessOpTimer += dt;
 	if (endlessOpTimer >= endlessOpInterval)
 	{
-		// Timer expired without player prediction -> auto-execute with +1 alarm step
+		// Timer expired without player prediction -> auto-execute with +1 alarm step (no prediction bonus)
 		endlessOpTimer = 0.0f;
-		scoreSystem.addSteps(1);
-		handleRotationPrediction(expectedPredictionRot);
+		executeEndlessOperation(NONE, true);
 	}
 }
 
@@ -2524,7 +2935,8 @@ int LevelManager::getExpectedPivotId() const
 	else if (def->mode == LEVEL_MODE_LCA_PATH)
 	{
 		if (!act1LCAFound) return act1ExpectedLCAId;
-		if (act1Step < act1TotalSteps) return act1ExpectedIds[act1Step];
+		if (act1Step < act1TotalSteps)
+			return act1UsingReversePath ? act1ReverseIds[act1Step] : act1ExpectedIds[act1Step];
 	}
 	else if ((def->mode == LEVEL_MODE_BST_SEARCH || def->mode == LEVEL_MODE_BST_INSERT || def->mode == LEVEL_MODE_BST_BOSS) &&
 		act2PathStep < act2PathLength)
@@ -2557,6 +2969,12 @@ bool LevelManager::isStageWaitingAdvance() const
 	return stageWaitingAdvance;
 }
 
+int LevelManager::calculateEndlessScore() const
+{
+	int sec = static_cast<int>(endlessElapsedSeconds);
+	return sec * 15 + endlessOpsCompleted * 25;
+}
+
 void LevelManager::saveEndlessRunToLeaderboard()
 {
 	const LevelDefinition* def = getCurrentLevelDef();
@@ -2565,7 +2983,7 @@ void LevelManager::saveEndlessRunToLeaderboard()
 		return;
 	}
 	int sec = static_cast<int>(endlessElapsedSeconds);
-	int finalScore = sec * 15 + endlessOpsCompleted * 25;
+	int finalScore = calculateEndlessScore();
 	if (sec > 0 || endlessOpsCompleted > 0)
 	{
 		scoreSystem.addLeaderboardEntry("AGENT_AVL", sec, endlessOpsCompleted, finalScore, def->seed);
@@ -2869,11 +3287,38 @@ string LevelManager::getSortedArrayString() const
 	return out;
 }
 
+string LevelManager::getSortedSliceString() const
+{
+	if (activeHeap == nullptr || activeHeap->getTotalSize() <= 0)
+	{
+		return "[]";
+	}
+	int start = activeHeap->getHeapSize();
+	int n = activeHeap->getTotalSize();
+	if (start < 0) start = 0;
+	if (start >= n) return "[]";
+	string out = "[";
+	for (int i = start; i < n; i++)
+	{
+		if (i > start) out += ", ";
+		out += to_string(activeHeap->getValueAt(i));
+	}
+	out += "]";
+	return out;
+}
+
 void LevelManager::checkAct4Completion()
 {
 	const LevelDefinition* def = getCurrentLevelDef();
 	if (def == nullptr || !isHeapMode(def->mode) || levelWon || levelFailed)
 	{
+		return;
+	}
+
+	if (scoreSystem.isAlarmFull())
+	{
+		levelFailed = true;
+		statusMessage = "ALARM FULL! The Heap Fortress guards locked down the vault!";
 		return;
 	}
 
@@ -2912,11 +3357,10 @@ void LevelManager::checkAct4Completion()
 	}
 	else if (def->mode == LEVEL_MODE_HEAP_BOSS)
 	{
-		// Auto-finalize the final remaining active element (index 0) when heapSize == 1 and sorted region is valid
+		// Auto-finalize the final remaining active element (index 0) without wiping the preceding extraction log
 		if (activeHeap->getHeapSize() == 1 && activeHeap->checkSortedRegion())
 		{
-			int lastVal = 0;
-			activeHeap->extractMaxSwapOnly(lastVal);
+			activeHeap->finalizeLastSortedAppend();
 			heapExtractedCount = activeHeap->getSortedCount();
 		}
 		if (activeHeap->getHeapSize() == 0 && activeHeap->isSortedAscending())
@@ -2927,12 +3371,6 @@ void LevelManager::checkAct4Completion()
 			statusMessage = "FINAL VAULT UNLOCKED! Array sorted ascending: " + getSortedArrayString();
 			return;
 		}
-	}
-
-	if (scoreSystem.isAlarmFull() && !levelWon)
-	{
-		levelFailed = true;
-		statusMessage = "ALARM FULL! The Heap Fortress guards locked down the vault!";
 	}
 }
 
@@ -3097,8 +3535,7 @@ bool LevelManager::handleHeapifyAction(int index)
 	}
 	else
 	{
-		activeHeap->getEventLog().clear();
-		activeHeap->siftUp(targetIdx);
+		activeHeap->siftUpWithEvents(targetIdx);
 	}
 	int swapsDone = activeHeap->getSwapCount() - beforeSwaps;
 	if (swapsDone < 1) swapsDone = 1;
@@ -3149,6 +3586,7 @@ bool LevelManager::handleHeapExtractMaxAction()
 		notifyTreeMutated();
 		return true;
 	}
+	notifyTreeMutated();
 	return false;
 }
 
@@ -3173,7 +3611,13 @@ bool LevelManager::handleHeapSortAction()
 	{
 		// Execute one full extract + heapify iteration
 		bool wasMaxHeap = activeHeap->isMaxHeap();
-		activeHeap->heapSortStep();
+		bool stepped = activeHeap->heapSortStep();
+		if (!stepped)
+		{
+			statusMessage = "No remaining active heap elements to step.";
+			notifyTreeMutated();
+			return false;
+		}
 		if (wasMaxHeap)
 		{
 			heapExtractedCount = activeHeap->getSortedCount();
@@ -3194,9 +3638,17 @@ bool LevelManager::handleHeapSortAction()
 		}
 		else
 		{
-			while (activeHeap->getHeapSize() > 0)
+			if (!activeHeap->isMaxHeap())
 			{
-				activeHeap->heapSortStep();
+				activeHeap->buildMaxHeap();
+			}
+			while (activeHeap->getHeapSize() > 1)
+			{
+				if (!activeHeap->heapSortStep()) break;
+			}
+			if (activeHeap->getHeapSize() == 1)
+			{
+				activeHeap->finalizeLastSortedAppend();
 			}
 		}
 		heapExtractedCount = activeHeap->getSortedCount();
@@ -3375,19 +3827,38 @@ void LevelManager::setupAct1Stage(int stageIdx)
 
 	act1TotalSteps = 0;
 	act1Step = 0;
+	act1TraversalType = 0;
 	act1TargetA = 0;
 	act1TargetB = 0;
 	act1ExpectedLCAId = 0;
 	act1LCAFound = false;
+	act1UsingReversePath = false;
 	act1HeightsDone = false;
 	act1ExpectedDiameter = 0;
 	act1SeqLine1 = "";
 	act1SeqLine2 = "";
+	act1OriginalKeyCount = 0;
+	act1TokenCount = 0;
 	for (int i = 0; i < MAX_BADGE_TARGETS; i++)
 	{
 		act1ExpectedIds[i] = 0;
+		act1ReverseIds[i] = 0;
 		act1Tagged[i] = false;
 	}
+	for (int i = 0; i < MAX_STAGE_KEYS; i++)
+	{
+		act1OriginalKeys[i] = 0;
+		act1TokenKeys[i] = 0;
+		act1TokenPlaced[i] = false;
+	}
+
+	int origN = def->stageKeyCounts[s];
+	if (origN > MAX_STAGE_KEYS) origN = MAX_STAGE_KEYS;
+	for (int i = 0; i < origN; i++)
+	{
+		act1OriginalKeys[i] = def->stageKeys[s][i];
+	}
+	act1OriginalKeyCount = origN;
 
 	activeBinaryTree->clear();
 	expectedBinaryTree->clear();
@@ -3421,17 +3892,29 @@ void LevelManager::setupAct1Stage(int stageIdx)
 		expectedBinaryTree->getInorder(inIds, true);
 		expectedBinaryTree->getPostorder(postIds, true);
 
-		if (s == 0)
+		bool stageNeedsPre = (s % 2 == 0);
+		const Nodearray& tokenSrc = stageNeedsPre ? preIds : postIds;
+		act1TokenCount = (tokenSrc.getsize() < MAX_STAGE_KEYS) ? tokenSrc.getsize() : MAX_STAGE_KEYS;
+		for (int i = 0; i < act1TokenCount; i++)
+		{
+			TreeNode* tn = expectedBinaryTree->findNodeById(tokenSrc.getid(i));
+			act1TokenKeys[i] = (tn != nullptr) ? tn->key : 0;
+			act1TokenPlaced[i] = false;
+		}
+
+		if (stageNeedsPre)
 		{
 			act1SeqLine1 = "PRE: " + formatKeyListFromIds(expectedBinaryTree, preIds);
 			act1SeqLine2 = "IN:  " + formatKeyListFromIds(expectedBinaryTree, inIds);
-			statusMessage = "Stage 1/2: Reconstruct the hidden vault from Preorder + Inorder (click [Build Pre+In])!";
+			statusMessage = "Stage " + to_string(s + 1) + "/" + to_string(def->stageCount) +
+				": Drag room tokens into tree slots or click [Build Pre+In]!";
 		}
 		else
 		{
 			act1SeqLine1 = "POST: " + formatKeyListFromIds(expectedBinaryTree, postIds);
 			act1SeqLine2 = "IN:   " + formatKeyListFromIds(expectedBinaryTree, inIds);
-			statusMessage = "Stage 2/2: Reconstruct the hidden vault from Postorder + Inorder (click [Build Post+In])!";
+			statusMessage = "Stage " + to_string(s + 1) + "/" + to_string(def->stageCount) +
+				": Drag room tokens into tree slots or click [Build Post+In]!";
 		}
 	}
 	else if (def->mode == LEVEL_MODE_HEIGHT_DIAMETER)
@@ -3451,14 +3934,26 @@ void LevelManager::setupAct1Stage(int stageIdx)
 		int keyB = (def->queryCount >= 2) ? def->queryK[1] : 40;
 		TreeNode* nodeA = findAnyKeyNoLog(activeBinaryTree->getRoot(), keyA);
 		TreeNode* nodeB = findAnyKeyNoLog(activeBinaryTree->getRoot(), keyB);
+		if (nodeA == nullptr && activeBinaryTree->getRoot() != nullptr)
+		{
+			nodeA = activeBinaryTree->getRoot();
+			while (nodeA->left != nullptr) nodeA = nodeA->left;
+		}
+		if (nodeB == nullptr && activeBinaryTree->getRoot() != nullptr)
+		{
+			nodeB = activeBinaryTree->getRoot();
+			while (nodeB->right != nullptr) nodeB = nodeB->right;
+		}
 		if (nodeA != nullptr && nodeB != nullptr)
 		{
+			keyA = nodeA->key;
+			keyB = nodeB->key;
 			act1TargetA = nodeA->id;
 			act1TargetB = nodeB->id;
-			TreeNode* lcaNode = activeBinaryTree->findLCA(nodeA->id, nodeB->id);
+			TreeNode* lcaNode = activeBinaryTree->findLCAById(nodeA->id, nodeB->id);
 			act1ExpectedLCAId = (lcaNode != nullptr) ? lcaNode->id : 0;
 
-			// Build path from A -> LCA -> B
+			// Build path from A -> LCA -> B and reverse B -> LCA -> A
 			Nodearray pathA = activeBinaryTree->getPathTo(nodeA->id);
 			Nodearray pathB = activeBinaryTree->getPathTo(nodeB->id);
 			int lcaIdxA = 0;
@@ -3471,6 +3966,11 @@ void LevelManager::setupAct1Stage(int stageIdx)
 				act1ExpectedIds[act1TotalSteps++] = pathA.getid(i);
 			for (int i = lcaIdxB + 1; i < pathB.getsize() && act1TotalSteps < MAX_BADGE_TARGETS; i++)
 				act1ExpectedIds[act1TotalSteps++] = pathB.getid(i);
+
+			for (int i = 0; i < act1TotalSteps; i++)
+			{
+				act1ReverseIds[i] = act1ExpectedIds[act1TotalSteps - 1 - i];
+			}
 		}
 		statusMessage = "Step 1: Click the Lowest Common Ancestor (meeting room) of [" +
 			to_string(keyA) + "] and [" + to_string(keyB) + "]!";
@@ -3514,6 +4014,7 @@ void LevelManager::setupAct2Stage(int stageIdx)
 	for (int i = 0; i < MAX_BADGE_TARGETS; i++)
 	{
 		act1ExpectedIds[i] = 0;
+		act1ReverseIds[i] = 0;
 		act1Tagged[i] = false;
 		act2PathNodeIds[i] = 0;
 		act2SkippedIds[i] = 0;
@@ -3605,7 +4106,11 @@ bool LevelManager::handleAct1AutoStep()
 	else if (def->mode == LEVEL_MODE_LCA_PATH)
 	{
 		if (!act1LCAFound) return handleNodeClick(act1ExpectedLCAId);
-		if (act1Step < act1TotalSteps) return handleNodeClick(act1ExpectedIds[act1Step]);
+		if (act1Step < act1TotalSteps)
+		{
+			int nextId = act1UsingReversePath ? act1ReverseIds[act1Step] : act1ExpectedIds[act1Step];
+			return handleNodeClick(nextId);
+		}
 	}
 	else if (def->mode == LEVEL_MODE_MIRROR)
 	{
@@ -3613,14 +4118,16 @@ bool LevelManager::handleAct1AutoStep()
 	}
 	else if (def->mode == LEVEL_MODE_RECONSTRUCT)
 	{
-		return handleAct1Reconstruct(currentStage == 0);
+		return handleAct1Reconstruct((currentStage % 2) == 0);
 	}
 	return false;
 }
 
 bool LevelManager::handleAct1PreviewTraversal()
 {
-	if (!isCurrentLevelAct1()) return false;
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelAct1()) return false;
+	const LevelDefinition* def = getCurrentLevelDef();
+	if (def == nullptr || def->mode != LEVEL_MODE_TRAVERSAL) return false;
 	notifyTreeWillMutate();
 	Nodearray seq;
 	if (act1TraversalType == 0) activeBinaryTree->getPreorder(seq, true);
@@ -3638,14 +4145,18 @@ bool LevelManager::handleAct1Reconstruct(bool usePreIn)
 	const LevelDefinition* def = getCurrentLevelDef();
 	if (def == nullptr || def->mode != LEVEL_MODE_RECONSTRUCT) return false;
 
-	bool stageNeedsPre = (currentStage == 0);
+	bool stageNeedsPre = ((currentStage % 2) == 0);
 	if (usePreIn != stageNeedsPre)
 	{
 		scoreSystem.applyWrongClickPenalty();
 		statusMessage = stageNeedsPre
-			? "Wrong blueprint (+1 Alarm)! Stage 1 gives Preorder + Inorder — click [Build Pre+In]."
-			: "Wrong blueprint (+1 Alarm)! Stage 2 gives Postorder + Inorder — click [Build Post+In].";
-		if (scoreSystem.isAlarmFull()) levelFailed = true;
+			? "Wrong blueprint (+1 Alarm)! This stage gives Preorder + Inorder — click [Build Pre+In]."
+			: "Wrong blueprint (+1 Alarm)! This stage gives Postorder + Inorder — click [Build Post+In].";
+		if (scoreSystem.isAlarmFull())
+		{
+			levelFailed = true;
+			statusMessage = "ALARM FULL! Failed blueprint reconstruction.";
+		}
 		return false;
 	}
 
@@ -3675,7 +4186,17 @@ bool LevelManager::handleAct1Reconstruct(bool usePreIn)
 		: activeBinaryTree->buildFromPostIn(seq1Keys, inKeys);
 	scoreSystem.addSteps(2);
 
-	if (ok && TreeNode::isSameTree(activeBinaryTree->getRoot(), expectedBinaryTree->getRoot()))
+	if (ok)
+	{
+		for (int i = 0; i < act1TokenCount; i++) act1TokenPlaced[i] = true;
+	}
+
+	if (scoreSystem.isAlarmFull())
+	{
+		levelFailed = true;
+		statusMessage = "ALARM FULL! Blueprint reconstruction exceeded alarm threshold.";
+	}
+	else if (ok && TreeNode::isSameTree(activeBinaryTree->getRoot(), expectedBinaryTree->getRoot()))
 	{
 		scoreSystem.addBonus(40);
 		if (currentStage + 1 < def->stageCount)
@@ -3690,14 +4211,139 @@ bool LevelManager::handleAct1Reconstruct(bool usePreIn)
 			statusMessage = "Both Pre+In and Post+In blueprints decoded! Level 1.2 cleared!";
 		}
 	}
-	if (scoreSystem.isAlarmFull() && !levelWon) levelFailed = true;
 	notifyTreeMutated();
 	return ok;
 }
 
+bool LevelManager::handleAct1PlaceToken(int tokenKey, int parentNodeId, bool asLeft)
+{
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelAct1()) return false;
+	const LevelDefinition* def = getCurrentLevelDef();
+	if (def == nullptr || def->mode != LEVEL_MODE_RECONSTRUCT) return false;
+
+	int tokenIdx = -1;
+	for (int i = 0; i < act1TokenCount; i++)
+	{
+		if (!act1TokenPlaced[i] && act1TokenKeys[i] == tokenKey)
+		{
+			tokenIdx = i;
+			break;
+		}
+	}
+	if (tokenIdx < 0) return false;
+
+	TreeNode* expRoot = expectedBinaryTree->getRoot();
+	if (expRoot == nullptr) return false;
+
+	if (activeBinaryTree->getRoot() == nullptr)
+	{
+		if (tokenKey != expRoot->key)
+		{
+			scoreSystem.applyWrongClickPenalty();
+			statusMessage = "Wrong root token [" + to_string(tokenKey) + "] (+1 Alarm)! Root is first in Preorder / last in Postorder.";
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Blueprint placement failed.";
+			}
+			return false;
+		}
+		pushUndoState();
+		notifyTreeWillMutate();
+		TreeNode* newRoot = new TreeNode(activeBinaryTree->getNextId(), tokenKey);
+		activeBinaryTree->setRoot(newRoot);
+		activeBinaryTree->getEventLog().clear();
+		activeBinaryTree->logEvent(EVENT_INSERT, newRoot->id, 0, 0, EVENT_SIDE_ROOT, tokenKey);
+		activeBinaryTree->logEvent(EVENT_DONE, newRoot->id, 0, 0, EVENT_SIDE_ROOT, tokenKey, 1, 0, activeBinaryTree->countNodes());
+		act1TokenPlaced[tokenIdx] = true;
+		scoreSystem.addSteps(1);
+		scoreSystem.addBonus(15);
+	}
+	else
+	{
+		TreeNode* parent = activeBinaryTree->findNodeById(parentNodeId);
+		if (parent == nullptr) return false;
+		if ((asLeft && parent->left != nullptr) || (!asLeft && parent->right != nullptr))
+		{
+			statusMessage = "That child slot on room [" + to_string(parent->key) + "] is already occupied!";
+			return false;
+		}
+		TreeNode* expParent = findAnyKeyNoLog(expRoot, parent->key);
+		TreeNode* expChild = (expParent != nullptr) ? (asLeft ? expParent->left : expParent->right) : nullptr;
+		if (expChild == nullptr || expChild->key != tokenKey)
+		{
+			scoreSystem.applyWrongClickPenalty();
+			statusMessage = "Wrong placement (+1 Alarm)! Room [" + to_string(tokenKey) + "] does not belong as " +
+				string(asLeft ? "LEFT" : "RIGHT") + " child of [" + to_string(parent->key) + "].";
+			if (scoreSystem.isAlarmFull())
+			{
+				levelFailed = true;
+				statusMessage = "ALARM FULL! Blueprint placement failed.";
+			}
+			return false;
+		}
+		pushUndoState();
+		notifyTreeWillMutate();
+		TreeNode* child = new TreeNode(activeBinaryTree->getNextId(), tokenKey);
+		child->parent = parent;
+		if (asLeft) parent->left = child;
+		else parent->right = child;
+		activeBinaryTree->getEventLog().clear();
+		activeBinaryTree->logEvent(EVENT_INSERT, child->id, 0, parent->id, asLeft ? EVENT_SIDE_LEFT : EVENT_SIDE_RIGHT, tokenKey);
+		activeBinaryTree->logEvent(EVENT_DONE, child->id, 0, parent->id, asLeft ? EVENT_SIDE_LEFT : EVENT_SIDE_RIGHT, tokenKey, 1, 0, activeBinaryTree->countNodes());
+		act1TokenPlaced[tokenIdx] = true;
+		scoreSystem.addSteps(1);
+		scoreSystem.addBonus(15);
+	}
+
+	if (scoreSystem.isAlarmFull())
+	{
+		levelFailed = true;
+		statusMessage = "ALARM FULL! Guards caught your blueprint assembly.";
+	}
+	else if (TreeNode::isSameTree(activeBinaryTree->getRoot(), expectedBinaryTree->getRoot()))
+	{
+		scoreSystem.addBonus(40);
+		if (currentStage + 1 < def->stageCount)
+		{
+			stageWaitingAdvance = true;
+			stageAdvanceTimer = 1.65f;
+			statusMessage = "Blueprint assembled! Matches hidden vault! Next stage in 1.5s...";
+		}
+		else
+		{
+			levelWon = true;
+			statusMessage = "Both blueprints reconstructed! Level 1.2 cleared!";
+		}
+	}
+	else
+	{
+		statusMessage = "Placed room [" + to_string(tokenKey) + "]! Drag the next token into its slot.";
+	}
+	notifyTreeMutated();
+	return true;
+}
+
+int LevelManager::getAct1TokenCount() const
+{
+	return act1TokenCount;
+}
+
+int LevelManager::getAct1TokenKey(int index) const
+{
+	if (index < 0 || index >= act1TokenCount) return 0;
+	return act1TokenKeys[index];
+}
+
+bool LevelManager::isAct1TokenPlaced(int index) const
+{
+	if (index < 0 || index >= act1TokenCount) return true;
+	return act1TokenPlaced[index];
+}
+
 bool LevelManager::handleAct1ReportDiameter()
 {
-	if (levelWon || levelFailed || !isCurrentLevelAct1()) return false;
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelAct1()) return false;
 	const LevelDefinition* def = getCurrentLevelDef();
 	if (def == nullptr || def->mode != LEVEL_MODE_HEIGHT_DIAMETER) return false;
 
@@ -3706,11 +4352,21 @@ bool LevelManager::handleAct1ReportDiameter()
 		scoreSystem.applyWrongClickPenalty();
 		statusMessage = "Verify all room heights bottom-up first (+1 Alarm)! (" +
 			to_string(act1Step) + "/" + to_string(act1TotalSteps) + " done).";
-		if (scoreSystem.isAlarmFull()) levelFailed = true;
+		if (scoreSystem.isAlarmFull())
+		{
+			levelFailed = true;
+			statusMessage = "ALARM FULL! Failed diameter report.";
+		}
 		return false;
 	}
 
 	scoreSystem.addSteps(1);
+	if (scoreSystem.isAlarmFull())
+	{
+		levelFailed = true;
+		statusMessage = "ALARM FULL! Guards interrupted your diameter report.";
+		return true;
+	}
 	scoreSystem.addBonus(50);
 	levelWon = true;
 	statusMessage = "Diameter reported = " + to_string(act1ExpectedDiameter) + " rooms! Level 1.3 cleared!";
@@ -3719,16 +4375,24 @@ bool LevelManager::handleAct1ReportDiameter()
 
 bool LevelManager::handleAct1AutoMirror()
 {
-	if (levelWon || levelFailed || !isCurrentLevelAct1()) return false;
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelAct1()) return false;
 	const LevelDefinition* def = getCurrentLevelDef();
 	if (def == nullptr || def->mode != LEVEL_MODE_MIRROR) return false;
 
 	pushUndoState();
 	notifyTreeWillMutate();
+	activeBinaryTree->setEventRecording(false);
+	buildAct1TreeFromKeys(activeBinaryTree, act1OriginalKeys, act1OriginalKeyCount);
+	activeBinaryTree->setEventRecording(true);
 	activeBinaryTree->mirrorTree();
 	int n = activeBinaryTree->countNodes();
 	scoreSystem.addSteps(n / 2 > 0 ? n / 2 : 1);
-	if (TreeNode::isSameTree(activeBinaryTree->getRoot(), expectedBinaryTree->getRoot()))
+	if (scoreSystem.isAlarmFull())
+	{
+		levelFailed = true;
+		statusMessage = "ALARM FULL! Mirror heist failed.";
+	}
+	else if (TreeNode::isSameTree(activeBinaryTree->getRoot(), expectedBinaryTree->getRoot()))
 	{
 		scoreSystem.addBonus(50);
 		levelWon = true;
@@ -3738,14 +4402,13 @@ bool LevelManager::handleAct1AutoMirror()
 	{
 		statusMessage = "Mirrored current tree; click rooms to match original mirror!";
 	}
-	if (scoreSystem.isAlarmFull() && !levelWon) levelFailed = true;
 	notifyTreeMutated();
 	return true;
 }
 
 bool LevelManager::handleAct2AutoStep()
 {
-	if (levelWon || levelFailed || !isCurrentLevelAct2()) return false;
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelAct2()) return false;
 	const LevelDefinition* def = getCurrentLevelDef();
 	if (def == nullptr) return false;
 
@@ -3775,7 +4438,7 @@ bool LevelManager::handleAct2AutoStep()
 
 bool LevelManager::handleAct2RejectDuplicate()
 {
-	if (levelWon || levelFailed || !isCurrentLevelAct2()) return false;
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelAct2()) return false;
 	const LevelDefinition* def = getCurrentLevelDef();
 	if (def == nullptr || def->mode != LEVEL_MODE_BST_INSERT) return false;
 
@@ -3783,37 +4446,48 @@ bool LevelManager::handleAct2RejectDuplicate()
 	{
 		scoreSystem.applyWrongClickPenalty();
 		statusMessage = "Not a duplicate (+1 Alarm)! Key [" + to_string(act2TargetKey) + "] is NOT in the BST yet.";
-		if (scoreSystem.isAlarmFull()) levelFailed = true;
+		if (scoreSystem.isAlarmFull())
+		{
+			levelFailed = true;
+			statusMessage = "ALARM FULL! False duplicate rejection.";
+		}
 		return false;
 	}
 
+	pushUndoState();
 	notifyTreeWillMutate();
-	activeBST->insert(act2TargetKey); // logs EVENT_DUPLICATE cleanly
+	activeBST->insert(act2TargetKey); 
 	duplicateRejected = true;
 	lastRejectedKey = act2TargetKey;
 	scoreSystem.addSteps(1);
 	scoreSystem.addBonus(30);
 	act2QueryIndex++;
-	if (act2QueryIndex >= def->queryCount)
+	if (scoreSystem.isAlarmFull())
+	{
+		levelFailed = true;
+		statusMessage = "ALARM FULL! Guards locked down the stash vault.";
+	}
+	else if (act2QueryIndex >= def->queryCount)
 	{
 		levelWon = true;
 		statusMessage = "DUPLICATE [" + to_string(lastRejectedKey) + "] REJECTED! All loot stashed — Level 2.2 cleared!";
 	}
 	else
 	{
-		statusMessage = "DUPLICATE [" + to_string(lastRejectedKey) + "] REJECTED! ";
 		setupAct2Wave(act2QueryIndex);
+		statusMessage = "DUPLICATE [" + to_string(lastRejectedKey) + "] REJECTED! " + statusMessage;
 	}
-	if (scoreSystem.isAlarmFull() && !levelWon) levelFailed = true;
 	notifyTreeMutated();
 	return true;
 }
 
 bool LevelManager::handleAct2DeleteCaseChoice(int caseType)
 {
-	if (levelWon || levelFailed || !isCurrentLevelAct2()) return false;
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelAct2()) return false;
 	const LevelDefinition* def = getCurrentLevelDef();
 	if (def == nullptr || def->mode != LEVEL_MODE_BST_DELETE) return false;
+
+	duplicateRejected = false;
 
 	TreeNode* target = findBstKeyNoLog(activeBST->getRoot(), act2TargetKey);
 	if (target == nullptr) return false;
@@ -3826,7 +4500,11 @@ bool LevelManager::handleAct2DeleteCaseChoice(int caseType)
 	{
 		scoreSystem.applyWrongClickPenalty();
 		statusMessage = "Wrong delete case (+1 Alarm)! Inspect room [" + to_string(act2TargetKey) + "] children count.";
-		if (scoreSystem.isAlarmFull()) levelFailed = true;
+		if (scoreSystem.isAlarmFull())
+		{
+			levelFailed = true;
+			statusMessage = "ALARM FULL! Wrong deletion case.";
+		}
 		return false;
 	}
 
@@ -3839,7 +4517,12 @@ bool LevelManager::handleAct2DeleteCaseChoice(int caseType)
 		: ((childCount == 1) ? "One Child (Bypass)" : "Two Children (Inorder Successor Swap)");
 
 	act2QueryIndex++;
-	if (act2QueryIndex >= def->queryCount)
+	if (scoreSystem.isAlarmFull())
+	{
+		levelFailed = true;
+		statusMessage = "ALARM FULL! Guards caught the deletion sweep.";
+	}
+	else if (act2QueryIndex >= def->queryCount)
 	{
 		levelWon = true;
 		statusMessage = string("Correct: ") + caseLbl + "! All BST delete cases mastered — Level 2.3 cleared!";
@@ -3849,49 +4532,56 @@ bool LevelManager::handleAct2DeleteCaseChoice(int caseType)
 		setupAct2Wave(act2QueryIndex);
 		statusMessage = string("Correct: ") + caseLbl + "! Next target: [" + to_string(act2TargetKey) + "].";
 	}
-	if (scoreSystem.isAlarmFull() && !levelWon) levelFailed = true;
 	notifyTreeMutated();
 	return true;
 }
 
 bool LevelManager::handleAct2RunRangeQuery()
 {
-	if (levelWon || levelFailed || !isCurrentLevelAct2()) return false;
+	if (levelWon || levelFailed || stageWaitingAdvance || !isCurrentLevelAct2()) return false;
 	const LevelDefinition* def = getCurrentLevelDef();
 	if (def == nullptr || def->mode != LEVEL_MODE_BST_RANGE) return false;
 
+	duplicateRejected = false;
 	notifyTreeWillMutate();
 	Nodearray res;
 	activeBST->rangeQuery(act2RangeLo, act2RangeHi, res);
-	for (int i = 0; i < act2SkippedCount; i++)
-	{
-		activeBST->logEvent(EVENT_HIGHLIGHT_SUBTREE, act2SkippedIds[i], 0, 0, EVENT_SIDE_ROOT, 0, 0, 0, 0, 0, HIGHLIGHT_SKIPPED);
-	}
+	int remaining = act1TotalSteps - act1Step;
 	for (int i = 0; i < act1TotalSteps; i++) act1Tagged[i] = true;
 	act1Step = act1TotalSteps;
-	scoreSystem.addSteps(act1TotalSteps > 0 ? act1TotalSteps : 1);
-	scoreSystem.addBonus(act2SkippedCount * 15);
-	levelWon = true;
-	statusMessage = "Range Query [" + to_string(act2RangeLo) + ", " + to_string(act2RangeHi) +
-		"] found " + to_string(res.getsize()) + " rooms and pruned " + to_string(act2SkippedCount) + " skipped nodes!";
+	scoreSystem.addSteps(remaining > 0 ? remaining : 1);
+	if (scoreSystem.isAlarmFull())
+	{
+		levelFailed = true;
+		statusMessage = "ALARM FULL! Range raid exceeded alarm limit.";
+	}
+	else
+	{
+		scoreSystem.addBonus(act2SkippedCount * 15);
+		levelWon = true;
+		statusMessage = "Range Query [" + to_string(act2RangeLo) + ", " + to_string(act2RangeHi) +
+			"] found " + to_string(res.getsize()) + " rooms and pruned " + to_string(act2SkippedCount) + " skipped nodes!";
+	}
 	notifyTreeMutated();
 	return true;
 }
 
 bool LevelManager::isAct12NodeTagged(int nodeId) const
 {
+	const int* ids = act1UsingReversePath ? act1ReverseIds : act1ExpectedIds;
 	for (int i = 0; i < act1TotalSteps; i++)
 	{
-		if (act1ExpectedIds[i] == nodeId && act1Tagged[i]) return true;
+		if (ids[i] == nodeId && act1Tagged[i]) return true;
 	}
 	return false;
 }
 
 int LevelManager::getAct12NodeOrderTag(int nodeId) const
 {
+	const int* ids = act1UsingReversePath ? act1ReverseIds : act1ExpectedIds;
 	for (int i = 0; i < act1TotalSteps; i++)
 	{
-		if (act1ExpectedIds[i] == nodeId && act1Tagged[i]) return i + 1;
+		if (ids[i] == nodeId && act1Tagged[i]) return i + 1;
 	}
 	return 0;
 }
@@ -3947,6 +4637,9 @@ string LevelManager::getAct12PanelSummary() const
 	const LevelDefinition* def = getCurrentLevelDef();
 	if (def == nullptr) return "";
 
+	int dispWave = (act2QueryIndex < def->queryCount) ? (act2QueryIndex + 1) : def->queryCount;
+	if (dispWave < 1 && def->queryCount > 0) dispWave = 1;
+
 	if (def->mode == LEVEL_MODE_TRAVERSAL)
 	{
 		const char* tName = (act1TraversalType == 0) ? "PREORDER"
@@ -3958,7 +4651,10 @@ string LevelManager::getAct12PanelSummary() const
 	}
 	else if (def->mode == LEVEL_MODE_RECONSTRUCT)
 	{
+		int placedCount = 0;
+		for (int i = 0; i < act1TokenCount; i++) if (act1TokenPlaced[i]) placedCount++;
 		return "Stage: " + to_string(currentStage + 1) + "/" + to_string(def->stageCount) +
+			" (" + to_string(placedCount) + "/" + to_string(act1TokenCount) + " placed)" +
 			"\n" + act1SeqLine1 + "\n" + act1SeqLine2;
 	}
 	else if (def->mode == LEVEL_MODE_HEIGHT_DIAMETER)
@@ -3981,19 +4677,19 @@ string LevelManager::getAct12PanelSummary() const
 	}
 	else if (def->mode == LEVEL_MODE_BST_SEARCH)
 	{
-		return "Wave: " + to_string(act2QueryIndex + 1) + "/" + to_string(def->queryCount) +
+		return "Wave: " + to_string(dispWave) + "/" + to_string(def->queryCount) +
 			"\nFind Key: [" + to_string(act2TargetKey) + "]" +
 			"\nStep: " + to_string(act2PathStep) + "/" + to_string(act2PathLength);
 	}
 	else if (def->mode == LEVEL_MODE_BST_INSERT)
 	{
-		return "Stash: " + to_string(act2QueryIndex + 1) + "/" + to_string(def->queryCount) +
+		return "Stash: " + to_string(dispWave) + "/" + to_string(def->queryCount) +
 			"\nIncoming: [" + to_string(act2TargetKey) + "]" +
 			"\nReject duplicates!";
 	}
 	else if (def->mode == LEVEL_MODE_BST_DELETE)
 	{
-		return "Wave: " + to_string(act2QueryIndex + 1) + "/" + to_string(def->queryCount) +
+		return "Wave: " + to_string(dispWave) + "/" + to_string(def->queryCount) +
 			"\nDelete Key: [" + to_string(act2TargetKey) + "]" +
 			"\nChoose case below:";
 	}

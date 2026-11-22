@@ -1,5 +1,6 @@
 #include "Renderer.h"
 #include "GameFonts.h"
+#include "GameSettings.h"
 #include "StartupScreen.h"
 using namespace std;
 
@@ -195,6 +196,8 @@ void Renderer::initTreeNodeStyle()
 	VaultBackdrop::buildNodeGradientTexture(treeDiscTex[1], sf::Color(175, 138, 48), sf::Color(44, 34, 14));
 	VaultBackdrop::buildNodeGradientTexture(treeDiscTex[2], sf::Color(192, 54, 76),  sf::Color(58, 14, 24));
 	VaultBackdrop::buildNodeGradientTexture(treeDiscTex[3], sf::Color(70, 170, 240), sf::Color(18, 46, 98));
+	// 4: Neutral slate grey for pruned / skipped subtrees (distinct from visited blue)
+	VaultBackdrop::buildNodeGradientTexture(treeDiscTex[4], sf::Color(118, 124, 140), sf::Color(36, 40, 50));
 
 	treeDiscSprite.setTexture(treeDiscTex[0], true);
 	treeDiscSprite.setOrigin(64.0f, 64.0f);
@@ -244,14 +247,14 @@ void Renderer::drawEdgeLine(sf::RenderWindow& window, float x1, float y1, float 
 	float nx = -dy / len * (thickness * 0.5f);
 	float ny = dx / len * (thickness * 0.5f);
 
-	sf::VertexArray quad(sf::Triangles, 6);
+	sf::Vertex quad[6];
 	quad[0] = sf::Vertex(sf::Vector2f(x1 + nx, y1 + ny), color);
 	quad[1] = sf::Vertex(sf::Vector2f(x2 + nx, y2 + ny), color);
 	quad[2] = sf::Vertex(sf::Vector2f(x2 - nx, y2 - ny), color);
 	quad[3] = sf::Vertex(sf::Vector2f(x1 + nx, y1 + ny), color);
 	quad[4] = sf::Vertex(sf::Vector2f(x2 - nx, y2 - ny), color);
 	quad[5] = sf::Vertex(sf::Vector2f(x1 - nx, y1 - ny), color);
-	window.draw(quad);
+	window.draw(quad, 6, sf::Triangles);
 }
 
 void Renderer::drawTree(sf::RenderWindow& window,
@@ -338,13 +341,12 @@ void Renderer::drawTree(sf::RenderWindow& window,
 	initTreeNodeStyle();
 	sf::Text textItem;
 	const sf::Font* nodeFont = GameFonts::manlineSlabsFont();
-	const sf::Font* smallFont = GameFonts::gartuxGridFont();
 	const sf::Font& keyFontRef = (nodeFont != nullptr) ? *nodeFont : font;
-	const sf::Font& badgeFontRef = (smallFont != nullptr) ? *smallFont : keyFontRef;
 	textItem.setFont(keyFontRef);
 	float elapsed = pulseClock.getElapsedTime().asSeconds();
 	float pulse = 0.5f + 0.5f * sin(elapsed * 3.6f);
 	const float PI_F = 3.14159265358979323846f;
+	bool colorblind = GameSettings::get().colorblindBadges;
 
 	for (int i = 0; i < count; i++)
 	{
@@ -357,12 +359,19 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		float r = node->radius;
 
 		int bf = node->balanceFactor;
+		int hlMode = animator.getNodeHighlightMode(node->id);
 		bool isViolation = avlVisualMode && (bf < -1 || bf > 1);
 		bool isVisited = (animator.getActiveVisitNodeId() == node->id || animator.getActiveCompareNodeId() == node->id);
 		bool isRotatePivot = (animator.getActiveRotatePivotId() == node->id);
+		bool isAlertNode = (animator.getActiveAlertNodeId() == node->id);
+		bool isDupNode = (animator.getActiveDuplicateNodeId() == node->id);
+		bool isInsertedNode = (animator.getActiveInsertNodeId() == node->id);
+		bool isSwapNode = (animator.getActiveSwapNodeA() == node->id || animator.getActiveSwapNodeB() == node->id);
 		bool isBossTarget = (levelMode == LEVEL_MODE_BOSS_OS && node->key == bossTargetKey);
 		bool isTaggedUnbalanced = (levelMode == LEVEL_MODE_BADGES && levelMgr != nullptr && levelMgr->isUnbalancedNodeFound(node->id));
-		bool isAct12Skipped = (isAct1Or2 && levelMgr != nullptr && levelMgr->isAct2NodeSkipped(node->id));
+		bool isAct12Skipped = (hlMode == HIGHLIGHT_SKIPPED) ||
+			(isAct1Or2 && levelMgr != nullptr && levelMgr->isAct2NodeSkipped(node->id));
+		bool isHlResult = (hlMode == HIGHLIGHT_RESULT);
 		bool isAct12Tagged = (isAct1Or2 && levelMgr != nullptr && levelMgr->isAct12NodeTagged(node->id));
 		bool isAct12Target = (isAct1Or2 && levelMgr != nullptr && levelMgr->isAct12TargetNode(node->id));
 		bool isSelected = (node->id == selectedNodeId);
@@ -384,15 +393,20 @@ void Renderer::drawTree(sf::RenderWindow& window,
 				discIdx = 1; // warning amber/gold
 				outlineColor = sf::Color(245, 200, 65, 245);
 			}
+			if (isAct12Skipped)
+			{
+				discIdx = 4;
+				outlineColor = sf::Color(115, 122, 140, 165);
+			}
 		}
 		else
 		{
 			if (isAct12Skipped)
 			{
-				discIdx = 3;
+				discIdx = 4; // neutral slate grey (distinct from visited blue)
 				outlineColor = sf::Color(115, 122, 140, 165);
 			}
-			else if (isAct12Tagged)
+			else if (isAct12Tagged || isHlResult)
 			{
 				discIdx = 0;
 				outlineColor = sf::Color(90, 245, 150, 255);
@@ -404,8 +418,8 @@ void Renderer::drawTree(sf::RenderWindow& window,
 			}
 			else
 			{
-				discIdx = 3; // crisp vault blue for general BinaryTree / plain BST
-				outlineColor = sf::Color(125, 195, 255, 235);
+				discIdx = 0; // neutral emerald base for general BinaryTree / plain BST (visited stays cyan-blue)
+				outlineColor = sf::Color(110, 210, 170, 235);
 			}
 		}
 
@@ -413,10 +427,15 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		{
 			outlineColor = sf::Color(255, 215, 0, 255);
 		}
-		if (isVisited || isRotatePivot)
+		if (isVisited || isRotatePivot || isInsertedNode || isSwapNode)
 		{
 			discIdx = 3; // visited/rotate blue
 			outlineColor = sf::Color(90, 205, 255, 255);
+		}
+		if (isAlertNode || isDupNode)
+		{
+			discIdx = 2;
+			outlineColor = sf::Color(255, 95, 105, 255);
 		}
 
 		float nodePhase = static_cast<float>(node->id) * 0.73f;
@@ -725,9 +744,9 @@ void Renderer::drawTree(sf::RenderWindow& window,
 				cx, cy + r + 5.0f, GameFonts::scaleFont(10u),
 				sf::Color(190, 210, 245, 215), sf::Text::Regular, keyFontRef, true, false);
 		}
-		else if (!avlVisualMode && isAct1Or2 && levelMgr != nullptr && count <= 80)
+		else if (!avlVisualMode && count <= 80)
 		{
-			// Act 1 / Act 2 contextual pill badge (SKIP / order # / height / TARGET)
+			// Act 1 / Act 2 / Sandbox BT/BST contextual pill badge (SKIP / order # / height / TARGET / colorblind)
 			string tagStr = "";
 			sf::Color tagFill(22, 92, 62, 235);
 			sf::Color tagOut(110, 248, 165, 245);
@@ -737,7 +756,7 @@ void Renderer::drawTree(sf::RenderWindow& window,
 				tagFill = sf::Color(55, 60, 76, 225);
 				tagOut = sf::Color(145, 152, 172, 210);
 			}
-			else if (isAct12Tagged)
+			else if (isAct12Tagged && levelMgr != nullptr)
 			{
 				if (levelMode == LEVEL_MODE_HEIGHT_DIAMETER)
 					tagStr = "H:" + to_string(node->height);
@@ -748,11 +767,21 @@ void Renderer::drawTree(sf::RenderWindow& window,
 				else
 					tagStr = "IN";
 			}
+			else if (isHlResult)
+			{
+				tagStr = "IN";
+			}
 			else if (isAct12Target)
 			{
 				tagStr = "TARGET";
 				tagFill = sf::Color(102, 74, 18, 240);
 				tagOut = sf::Color(255, 215, 75, 250);
+			}
+			else if (colorblind)
+			{
+				tagStr = "H:" + to_string(node->height);
+				tagFill = sf::Color(28, 48, 72, 220);
+				tagOut = sf::Color(125, 205, 245, 220);
 			}
 
 			if (!tagStr.empty())
@@ -771,6 +800,71 @@ void Renderer::drawTree(sf::RenderWindow& window,
 					sf::Color::White, sf::Text::Bold, keyFontRef, true, true);
 			}
 		}
+
+		// Non-colour animation & accessibility status pill (COMPARE / ROTATE / ALERT / DUP / TARGET)
+		if (count <= 80)
+		{
+			string evtTag = "";
+			sf::Color evtFill(24, 58, 96, 238);
+			sf::Color evtOut(110, 225, 255, 250);
+			if (isDupNode)
+			{
+				evtTag = "DUP!";
+				evtFill = sf::Color(115, 22, 36, 242);
+				evtOut = sf::Color(255, 110, 120, 255);
+			}
+			else if (isAlertNode)
+			{
+				evtTag = "ALERT!";
+				evtFill = sf::Color(115, 22, 36, 242);
+				evtOut = sf::Color(255, 110, 120, 255);
+			}
+			else if (isRotatePivot)
+			{
+				int rt = animator.getActiveRotateType();
+				string rLbl = (rt == LL) ? "LL" : ((rt == RR) ? "RR" : ((rt == LR) ? "LR" : ((rt == RL) ? "RL" : "ROT")));
+				evtTag = "ROT " + rLbl;
+				evtFill = sf::Color(96, 68, 16, 242);
+				evtOut = sf::Color(255, 215, 80, 255);
+			}
+			else if (animator.getActiveCompareNodeId() == node->id)
+			{
+				int cr = animator.getActiveCompareResult();
+				evtTag = string("CMP ") + ((cr < 0) ? "<" : ((cr > 0) ? ">" : "="));
+			}
+			else if (animator.getActiveVisitNodeId() == node->id)
+			{
+				evtTag = "VISIT";
+			}
+			else if (isBossTarget)
+			{
+				evtTag = "TARGET";
+				evtFill = sf::Color(102, 74, 18, 240);
+				evtOut = sf::Color(255, 215, 75, 250);
+			}
+			else if (isSelected && colorblind)
+			{
+				evtTag = "SEL";
+				evtFill = sf::Color(86, 34, 96, 238);
+				evtOut = sf::Color(250, 165, 230, 250);
+			}
+
+			if (!evtTag.empty())
+			{
+				unsigned int eCharSz = GameFonts::scaleFont(9u);
+				sf::Vector2f es = GameFonts::measureGartuxText(evtTag, eCharSz, sf::Text::Bold, keyFontRef);
+				float ew = es.x + 14.0f;
+				float eh = 17.0f;
+				float ex = cx + r * 0.55f;
+				float ey = cy - r * 0.35f;
+				UIProcedural::buildRoundedRectangle(badgeBodyVA, ex, ey, ew, eh, eh * 0.5f, evtFill, evtFill, 6);
+				window.draw(badgeBodyVA);
+				UIProcedural::buildRoundedRectangleOutline(badgeOutlineVA, ex, ey, ew, eh, eh * 0.5f, 1.3f, evtOut, evtOut, 6);
+				window.draw(badgeOutlineVA);
+				GameFonts::drawGartuxText(window, evtTag, ex + ew * 0.5f, ey + eh * 0.5f, eCharSz,
+					sf::Color::White, sf::Text::Bold, keyFontRef, true, true);
+			}
+		}
 	}
 }
 
@@ -785,12 +879,14 @@ void Renderer::drawHoverTooltip(sf::RenderWindow& window,
 	{
 		return;
 	}
+	(void)showAvlBadges;
 
-	float w = 290.0f;
-	float h = showAvlBadges ? 148.0f : 118.0f;
+	float w = 295.0f;
+	float h = 148.0f;
 	float x = screenMousePos.x + 20.0f;
 	float y = screenMousePos.y - 14.0f;
 	if (x + w > windowSize.x - 10.0f) x = screenMousePos.x - w - 16.0f;
+	if (x < 10.0f) x = 10.0f;
 	if (y + h > windowSize.y - 10.0f) y = windowSize.y - h - 10.0f;
 	if (y < 10.0f) y = 10.0f;
 
@@ -814,7 +910,8 @@ void Renderer::drawHoverTooltip(sf::RenderWindow& window,
 	window.draw(t);
 
 	int bf = hoveredNode->balanceFactor;
-	string bfStatus = (bf >= -1 && bf <= 1) ? " [Balanced]" : " [VIOLATION!]";
+	string bfStatus = (bf == 0) ? " [Balanced]"
+		: ((bf == 1 || bf == -1) ? " [Warning]" : " [VIOLATION!]");
 	sf::Color bodyCol(215, 225, 248);
 	unsigned int bodySz = GameFonts::scaleFont(13u);
 
@@ -822,22 +919,13 @@ void Renderer::drawHoverTooltip(sf::RenderWindow& window,
 		"Height: " + to_string(hoveredNode->height) + "   Depth: " + to_string(hoveredNode->depth),
 		x + 14.0f, y + 44.0f, bodySz, bodyCol, sf::Text::Regular, font);
 
-	if (showAvlBadges)
-	{
-		GameFonts::drawGartuxText(window,
-			"Balance Factor: " + to_string(bf) + bfStatus,
-			x + 14.0f, y + 74.0f, bodySz, bodyCol, sf::Text::Regular, font);
+	GameFonts::drawGartuxText(window,
+		"Balance Factor: " + to_string(bf) + bfStatus,
+		x + 14.0f, y + 74.0f, bodySz, bodyCol, sf::Text::Regular, font);
 
-		GameFonts::drawGartuxText(window,
-			"Subtree Size: " + to_string(hoveredNode->size),
-			x + 14.0f, y + 104.0f, bodySz, bodyCol, sf::Text::Regular, font);
-	}
-	else
-	{
-		GameFonts::drawGartuxText(window,
-			"Subtree Size: " + to_string(hoveredNode->size),
-			x + 14.0f, y + 74.0f, bodySz, bodyCol, sf::Text::Regular, font);
-	}
+	GameFonts::drawGartuxText(window,
+		"Subtree Size: " + to_string(hoveredNode->size),
+		x + 14.0f, y + 104.0f, bodySz, bodyCol, sf::Text::Regular, font);
 }
 
 static const unsigned int PANEL_BUTTON_FONT_SIZE = 18u;
@@ -858,25 +946,7 @@ void Renderer::computePanelButtons(const LevelManager& levelMgr,
 
 	// Check whether selected node legally supports Rotate Left / Rotate Right
 	const AVLTree* tree = levelMgr.getTree();
-	AVLNode* selNode = nullptr;
-	if (tree != nullptr && selectedNodeId != 0)
-	{
-		AVLNode* stack[128];
-		int top = 0;
-		if (tree->getRoot() != nullptr) stack[top++] = tree->getRoot();
-		while (top > 0)
-		{
-			top--;
-			AVLNode* cur = stack[top];
-			if (cur->id == selectedNodeId)
-			{
-				selNode = cur;
-				break;
-			}
-			if (cur->left != nullptr && top < 127) stack[top++] = cur->leftAVL();
-			if (cur->right != nullptr && top < 127) stack[top++] = cur->rightAVL();
-		}
-	}
+	AVLNode* selNode = (tree != nullptr && selectedNodeId != 0) ? tree->findNodeById(selectedNodeId) : nullptr;
 
 	bool canRotLeft = (selNode != nullptr && selNode->right != nullptr);
 	bool canRotRight = (selNode != nullptr && selNode->left != nullptr);
@@ -1093,11 +1163,6 @@ void Renderer::drawOperationPanel(sf::RenderWindow& window,
 	const LevelDefinition* def = levelMgr.getCurrentLevelDef();
 	int mode = (def != nullptr) ? def->mode : LEVEL_MODE_BADGES;
 
-	txt.setFont(infoFont);
-	txt.setCharacterSize(GameFonts::scaleFont(13u));
-	txt.setStyle(sf::Text::Regular);
-	txt.setFillColor(sf::Color(210, 222, 248));
-
 	string selLine = "Selected: NONE";
 	if (selectedNodeId > 0)
 	{
@@ -1236,11 +1301,6 @@ void Renderer::drawOperationPanel(sf::RenderWindow& window,
 	int buttonCount = 0;
 	computePanelButtons(levelMgr, font, selectedNodeId, panelX, panelY, panelW, panelH, buttons, buttonCount);
 
-	const sf::Font* btnSmallFont = GameFonts::gartuxGridFont();
-	const sf::Font& btnFontRef = (btnSmallFont != nullptr) ? *btnSmallFont : infoFont;
-	sf::Text btnTxt;
-	btnTxt.setFont(btnFontRef);
-
 	for (int i = 0; i < buttonCount; i++)
 	{
 		const PanelButtonRect& b = buttons[i];
@@ -1254,7 +1314,6 @@ void Renderer::drawOperationPanel(sf::RenderWindow& window,
 			fillR = sf::Color(34, 38, 60, 142);
 			outL  = sf::Color(120, 130, 165, 95);
 			outR  = sf::Color(100, 110, 145, 95);
-			btnTxt.setFillColor(sf::Color(152, 160, 185, 175));
 		}
 		else
 		{
@@ -1272,7 +1331,6 @@ void Renderer::drawOperationPanel(sf::RenderWindow& window,
 				outL  = hov ? sf::Color(245, 200, 90, 250) : sf::Color(250, 168, 228, 205);
 				outR  = hov ? sf::Color(255, 238, 250, 250) : sf::Color(225, 135, 218, 190);
 			}
-			btnTxt.setFillColor(sf::Color::White);
 		}
 
 		// Soft outer glow on hover
@@ -1346,12 +1404,6 @@ void Renderer::drawNotImplemented(sf::RenderWindow& window,
 	bool sizeChanged = (std::fabs(winW - niCachedW) > 1.0f || std::fabs(winH - niCachedH) > 1.0f);
 	bool contentChanged = (!niGeometryBuilt || sizeChanged || actId != niCachedActId || label != niCachedLabel);
 	bool hoverChanged = (backHovered != niCachedHover);
-
-	// Match the rest of the game's midnight-indigo / neon-pink / gold theme
-	sf::Color accent(140, 185, 250);
-	if (actId == ACT_2)      accent = sf::Color(245, 200, 90);
-	else if (actId == ACT_3) accent = sf::Color(75, 225, 135);
-	else if (actId == ACT_4) accent = sf::Color(250, 156, 223);
 
 	if (contentChanged)
 	{
@@ -1436,7 +1488,7 @@ void Renderer::drawNotImplemented(sf::RenderWindow& window,
 		niSubText.setCharacterSize(GameFonts::scaleFont(14u));
 		niSubText.setStyle(sf::Text::Regular);
 		niSubText.setFillColor(sf::Color(200, 210, 238, 225));
-		niSubText.setString("This vault wing is sealed for now. Explore Act 3 (The AVL Wing) on the Campaign Map.");
+		niSubText.setString("This vault wing is sealed for now. Select any unlocked level across all four Acts on the Campaign Map.");
 		sf::FloatRect sb = niSubText.getLocalBounds();
 		niSubText.setOrigin(sb.left + sb.width * 0.5f, sb.top);
 		niSubText.setPosition(winW * 0.5f, cardY + 206.0f);
@@ -1528,6 +1580,7 @@ void Renderer::drawHeap(sf::RenderWindow& window,
 	int recommendedIndex)
 {
 	initTreeNodeStyle();
+	treeDiscSprite.setColor(sf::Color::White);
 
 	const sf::Font* subFontPtr = GameFonts::manlineSlabsFont();
 	const sf::Font& subFont = (subFontPtr != nullptr) ? *subFontPtr : font;
@@ -1536,21 +1589,28 @@ void Renderer::drawHeap(sf::RenderWindow& window,
 	int arrayCount = layout.getArrayCellCount();
 	int activeHeapSize = layout.getActiveHeapSize();
 
+	float bMinX = 0.0f, bMaxX = 1280.0f, bMinY = 0.0f, bMaxY = 680.0f;
+	layout.getBounds(bMinX, bMaxX, bMinY, bMaxY);
+	float boundsMidX = (bMinX + bMaxX) * 0.5f;
+	float boundsMidY = (bMinY + bMaxY) * 0.5f;
+
 	if (arrayCount <= 0)
 	{
 		GameFonts::drawGartuxText(window, "Empty Heap -- Insert values or click Random to begin.",
-			640.0f, 340.0f, GameFonts::scaleFont(16u), sf::Color(180, 195, 230),
+			boundsMidX, boundsMidY, GameFonts::scaleFont(16u), sf::Color(180, 195, 230),
 			sf::Text::Regular, font, true, true);
 		return;
 	}
 
 	float t = pulseClock.getElapsedTime().asSeconds();
 	float pulse = 0.5f + 0.5f * std::sin(t * 4.2f);
+	bool sortCelebrate = animator.isSortCompleteActive() || (treeCount == 0 && arrayCount > 0);
 
 	int swapA = animator.getActiveSwapA();
 	int swapB = animator.getActiveSwapB();
 	float swapT = animator.getSwapTween01();
-	bool animatingSwap = animator.isAnimating() && swapA >= 0 && swapB >= 0 && swapA != swapB;
+	bool animatingSwap = animator.isSwapAnimating() && swapA != swapB;
+	bool hasSwapHighlight = (swapA >= 0 && swapB >= 0 && swapA != swapB);
 	int cmpA = animator.getActiveCompareA();
 	int cmpB = animator.getActiveCompareB();
 	int heapifyIdx = animator.getActiveHeapifyIndex();
@@ -1566,7 +1626,7 @@ void Renderer::drawHeap(sf::RenderWindow& window,
 		if (parent == nullptr) continue;
 
 		bool edgeViolates = (parent->value < child->value);
-		bool edgeSwapping = (animatingSwap &&
+		bool edgeSwapping = (hasSwapHighlight &&
 			((swapA == parent->index && swapB == child->index) ||
 			 (swapB == parent->index && swapA == child->index)));
 		bool edgeComparing = ((cmpA == parent->index && cmpB == child->index) ||
@@ -1593,183 +1653,208 @@ void Renderer::drawHeap(sf::RenderWindow& window,
 		drawEdgeLine(window, parent->x, parent->y, child->x, child->y, thickness, edgeCol);
 	}
 
-	// ---- PASS 2: Heap Tree Nodes ----
-	for (int i = 0; i < treeCount; i++)
+	// ---- PASS 2: Heap Tree Nodes (2 Z-order sub-passes so flying swap nodes render on top) ----
+	for (int zPass = 0; zPass < 2; zPass++)
 	{
-		const HeapNodeVisualLayout* node = layout.getTreeNodeAt(i);
-		if (node == nullptr) continue;
-
-		float cx = node->x;
-		float cy = node->y;
-
-		// Synchronised animated swap interpolation in Tree View
-		if (animatingSwap && (i == swapA || i == swapB))
+		for (int i = 0; i < treeCount; i++)
 		{
-			int otherIdx = (i == swapA) ? swapB : swapA;
-			const HeapNodeVisualLayout* otherTree = layout.getTreeNodeAt(otherIdx);
-			if (otherTree != nullptr)
+			bool isFlyingNode = (animatingSwap && (i == swapA || i == swapB));
+			if ((zPass == 0 && isFlyingNode) || (zPass == 1 && !isFlyingNode)) continue;
+
+			const HeapNodeVisualLayout* node = layout.getTreeNodeAt(i);
+			if (node == nullptr) continue;
+
+			float cx = node->x;
+			float cy = node->y;
+
+			// Synchronised animated swap interpolation in Tree View
+			if (isFlyingNode)
 			{
-				cx = node->x + (otherTree->x - node->x) * swapT;
-				cy = node->y + (otherTree->y - node->y) * swapT;
-				float arc = std::sin(swapT * 3.14159265f) * 18.0f * ((i == swapA) ? -1.0f : 1.0f);
-				cy += arc;
+				int otherIdx = (i == swapA) ? swapB : swapA;
+				const HeapNodeVisualLayout* otherTree = layout.getTreeNodeAt(otherIdx);
+				if (otherTree != nullptr)
+				{
+					cx = node->x + (otherTree->x - node->x) * swapT;
+					cy = node->y + (otherTree->y - node->y) * swapT;
+					float arc = std::sin(swapT * 3.14159265f) * 18.0f * ((i == swapA) ? -1.0f : 1.0f);
+					cy += arc;
+				}
 			}
-		}
 
-		float r = node->radius;
-		bool isSelected = (selectedIndex == i);
-		bool isHovered = (hoveredIndex == i);
-		bool isRecommended = (recommendedIndex == i);
-		bool isSwapping = (animatingSwap && (i == swapA || i == swapB));
-		bool isComparing = (i == cmpA || i == cmpB);
-		bool isHeapify = (i == heapifyIdx);
-		bool isExtract = (i == extractIdx);
+			float r = node->radius;
+			bool isSelected = (selectedIndex == i);
+			bool isHovered = (hoveredIndex == i);
+			bool isRecommended = (recommendedIndex == i);
+			bool isSwapping = (hasSwapHighlight && (i == swapA || i == swapB));
+			bool isComparing = (i == cmpA || i == cmpB);
+			bool isHeapify = (i == heapifyIdx);
+			bool isExtract = (i == extractIdx);
 
-		int discIdx = 0; // emerald (valid active heap node)
-		sf::Color auraCol(75, 225, 135);
-		sf::Color outlineCol(135, 248, 185, 230);
+			int discIdx = 0; // emerald (valid active heap node)
+			sf::Color auraCol(75, 225, 135);
+			sf::Color outlineCol(135, 248, 185, 230);
 
-		if (isSwapping || isExtract)
-		{
-			discIdx = 1; // gold/amber
-			auraCol = sf::Color(255, 212, 72);
-			outlineCol = sf::Color(255, 235, 130, 250);
-		}
-		else if (isComparing || isHeapify || isSelected)
-		{
-			discIdx = 3; // bright cyan/blue
-			auraCol = sf::Color(90, 215, 255);
-			outlineCol = sf::Color(150, 238, 255, 250);
-		}
-		else if (node->isViolation)
-		{
-			discIdx = 2; // crimson violation
-			auraCol = sf::Color(250, 75, 90);
-			outlineCol = sf::Color(255, 135, 145, 250);
-		}
-		else if (node->isRoot)
-		{
-			discIdx = 1; // gold root MAX
-			auraCol = sf::Color(245, 200, 65);
-			outlineCol = sf::Color(255, 232, 140, 245);
-		}
-
-		// Radial aura
-		float auraRadius = r * (isSelected || isSwapping || node->isRoot ? (2.35f + 0.16f * pulse) : 1.95f);
-		treeGlowSprite.setPosition(cx, cy);
-		treeGlowSprite.setScale(auraRadius / 128.0f, auraRadius / 128.0f);
-		treeGlowSprite.setColor(sf::Color(auraCol.r, auraCol.g, auraCol.b,
-			static_cast<sf::Uint8>(isSelected || isSwapping ? 150 : 92)));
-		window.draw(treeGlowSprite);
-
-		// Drop shadow
-		glowCircle.setRadius(r * 1.03f);
-		glowCircle.setOrigin(r * 1.03f, r * 1.03f);
-		glowCircle.setPosition(cx + 4.0f, cy + 5.0f);
-		glowCircle.setFillColor(sf::Color(5, 8, 20, 110));
-		glowCircle.setOutlineThickness(0.0f);
-		window.draw(glowCircle);
-
-		// Glossy disc
-		treeDiscSprite.setTexture(treeDiscTex[discIdx], false);
-		treeDiscSprite.setPosition(cx, cy);
-		float discScale = r / 64.0f;
-		treeDiscSprite.setScale(discScale, discScale);
-		window.draw(treeDiscSprite);
-
-		// Crisp outline
-		nodeCircle.setRadius(r);
-		nodeCircle.setOrigin(r, r);
-		nodeCircle.setPosition(cx, cy);
-		nodeCircle.setFillColor(sf::Color::Transparent);
-		nodeCircle.setOutlineThickness(isSelected || isHovered || isSwapping ? 3.5f : (node->isRoot ? 3.0f : 2.0f));
-		nodeCircle.setOutlineColor(isHovered ? sf::Color(255, 245, 210, 255) : outlineCol);
-		window.draw(nodeCircle);
-
-		// Recommended / root outer animated ring
-		if (isRecommended || isSelected || isSwapping)
-		{
-			sf::Color ringCol = isSelected ? sf::Color(110, 235, 255, 235)
-				: (isSwapping ? sf::Color(255, 215, 70, 245) : sf::Color(255, 195, 75, 215));
-			float ringR = r + 6.5f + 2.0f * pulse;
-			drawCurvyGlowArc(window, cx, cy, ringR, t * 1.8f, 1.8f, 2.8f, ringCol);
-			drawCurvyGlowArc(window, cx, cy, ringR, t * 1.8f + 3.14159f, 1.8f, 2.8f, ringCol);
-		}
-
-		// Node value
-		unsigned int valFontSz = (r < 20.0f) ? GameFonts::scaleFont(11u) : GameFonts::scaleFont(14u);
-		sf::Text valTxt(to_string(node->value), subFont, valFontSz);
-		valTxt.setStyle(sf::Text::Bold);
-		valTxt.setFillColor(sf::Color::White);
-		sf::FloatRect vb = valTxt.getLocalBounds();
-		valTxt.setOrigin(vb.left + vb.width * 0.5f, vb.top + vb.height * 0.5f);
-		valTxt.setPosition(cx, cy - 1.5f);
-		window.draw(valTxt);
-
-		// Accessibility badges above node & array index below node (when not overcrowded)
-		if (treeCount <= 48)
-		{
-			string topTag = "";
-			sf::Color tagBg(28, 38, 68, 220);
-			sf::Color tagBorder(130, 220, 180, 220);
-			sf::Color tagFg(230, 250, 240);
-
-			if (isSelected)
+			if (isSwapping || isExtract)
 			{
-				topTag = "SEL";
-				tagBg = sf::Color(22, 65, 98, 235);
-				tagBorder = sf::Color(100, 225, 255, 245);
-				tagFg = sf::Color(220, 250, 255);
+				discIdx = 1; // gold/amber
+				auraCol = sf::Color(255, 212, 72);
+				outlineCol = sf::Color(255, 235, 130, 250);
+			}
+			else if (isComparing || isHeapify || isSelected)
+			{
+				discIdx = 3; // bright cyan/blue
+				auraCol = sf::Color(90, 215, 255);
+				outlineCol = sf::Color(150, 238, 255, 250);
 			}
 			else if (node->isViolation)
 			{
-				topTag = "!";
-				tagBg = sf::Color(108, 22, 34, 238);
-				tagBorder = sf::Color(255, 105, 115, 250);
-				tagFg = sf::Color(255, 235, 235);
+				discIdx = 2; // crimson violation
+				auraCol = sf::Color(250, 75, 90);
+				outlineCol = sf::Color(255, 135, 145, 250);
 			}
 			else if (node->isRoot)
 			{
-				topTag = "MAX";
-				tagBg = sf::Color(92, 68, 16, 238);
-				tagBorder = sf::Color(255, 215, 75, 250);
-				tagFg = sf::Color(255, 244, 195);
+				discIdx = 1; // gold root MAX
+				auraCol = sf::Color(245, 200, 65);
+				outlineCol = sf::Color(255, 232, 140, 245);
 			}
 
-			if (!topTag.empty())
+			// Radial aura
+			float auraRadius = r * (isSelected || isSwapping || node->isRoot ? (2.35f + 0.16f * pulse) : 1.95f);
+			treeGlowSprite.setPosition(cx, cy);
+			treeGlowSprite.setScale(auraRadius / 128.0f, auraRadius / 128.0f);
+			treeGlowSprite.setColor(sf::Color(auraCol.r, auraCol.g, auraCol.b,
+				static_cast<sf::Uint8>(isSelected || isSwapping ? 150 : 92)));
+			window.draw(treeGlowSprite);
+
+			// Drop shadow
+			glowCircle.setRadius(r * 1.03f);
+			glowCircle.setOrigin(r * 1.03f, r * 1.03f);
+			glowCircle.setPosition(cx + 4.0f, cy + 5.0f);
+			glowCircle.setFillColor(sf::Color(5, 8, 20, 110));
+			glowCircle.setOutlineThickness(0.0f);
+			window.draw(glowCircle);
+
+			// Glossy disc
+			treeDiscSprite.setTexture(treeDiscTex[discIdx], false);
+			treeDiscSprite.setColor(sf::Color::White);
+			treeDiscSprite.setPosition(cx, cy);
+			float discScale = r / 64.0f;
+			treeDiscSprite.setScale(discScale, discScale);
+			window.draw(treeDiscSprite);
+
+			// Crisp outline
+			nodeCircle.setRadius(r);
+			nodeCircle.setOrigin(r, r);
+			nodeCircle.setPosition(cx, cy);
+			nodeCircle.setFillColor(sf::Color::Transparent);
+			nodeCircle.setOutlineThickness(isSelected || isHovered || isSwapping ? 3.5f : (node->isRoot ? 3.0f : 2.0f));
+			nodeCircle.setOutlineColor(isHovered ? sf::Color(255, 245, 210, 255) : outlineCol);
+			window.draw(nodeCircle);
+
+			// Recommended / root outer animated ring
+			if (isRecommended || isSelected || isSwapping)
 			{
-				unsigned int tagSz = GameFonts::scaleFont(10u);
-				sf::Vector2f tb = GameFonts::measureGartuxText(topTag, tagSz, sf::Text::Bold, font);
-				float bw = tb.x + 14.0f;
-				float bh = 20.0f;
-				float bx = cx - bw * 0.5f;
-				float by = cy - r - bh - 5.0f;
-
-				UIProcedural::buildRoundedRectangle(badgeBodyVA, bx, by, bw, bh, bh * 0.5f, tagBg, tagBg, 8);
-				UIProcedural::buildRoundedRectangleOutline(badgeOutlineVA, bx, by, bw, bh, bh * 0.5f, 1.5f, tagBorder, tagBorder, 8);
-				window.draw(badgeBodyVA);
-				window.draw(badgeOutlineVA);
-
-				GameFonts::drawGartuxText(window, topTag, cx, by + bh * 0.5f, tagSz,
-					tagFg, sf::Text::Bold, font, true, true);
+				sf::Color ringCol = isSelected ? sf::Color(110, 235, 255, 235)
+					: (isSwapping ? sf::Color(255, 215, 70, 245) : sf::Color(255, 195, 75, 215));
+				float ringR = r + 6.5f + 2.0f * pulse;
+				drawCurvyGlowArc(window, cx, cy, ringR, t * 1.8f, 1.8f, 2.8f, ringCol);
+				drawCurvyGlowArc(window, cx, cy, ringR, t * 1.8f + 3.14159f, 1.8f, 2.8f, ringCol);
 			}
 
-			// Index label below tree node: [0], [1], ...
-			sf::Text idxTxt("[" + to_string(i) + "]", subFont, GameFonts::scaleFont(10u));
-			idxTxt.setFillColor(sf::Color(185, 205, 240, 225));
-			sf::FloatRect ib = idxTxt.getLocalBounds();
-			idxTxt.setOrigin(ib.left + ib.width * 0.5f, ib.top);
-			idxTxt.setPosition(cx, cy + r + 4.0f);
-			window.draw(idxTxt);
+			// Node value
+			unsigned int valFontSz = (r < 20.0f) ? GameFonts::scaleFont(11u) : GameFonts::scaleFont(14u);
+			sf::Text valTxt(to_string(node->value), subFont, valFontSz);
+			valTxt.setStyle(sf::Text::Bold);
+			valTxt.setFillColor(sf::Color::White);
+			sf::FloatRect vb = valTxt.getLocalBounds();
+			valTxt.setOrigin(vb.left + vb.width * 0.5f, vb.top + vb.height * 0.5f);
+			valTxt.setPosition(cx, cy - 1.5f);
+			window.draw(valTxt);
+
+			// Accessibility badges above node & array index below node (when not overcrowded)
+			if (treeCount <= 48)
+			{
+				string topTag = "";
+				sf::Color tagBg(28, 38, 68, 220);
+				sf::Color tagBorder(130, 220, 180, 220);
+				sf::Color tagFg(230, 250, 240);
+
+				if (isSwapping)
+				{
+					topTag = "SWP";
+					tagBg = sf::Color(92, 68, 16, 238);
+					tagBorder = sf::Color(255, 215, 75, 250);
+					tagFg = sf::Color(255, 244, 195);
+				}
+				else if (isExtract)
+				{
+					topTag = "EXT";
+					tagBg = sf::Color(92, 68, 16, 238);
+					tagBorder = sf::Color(255, 215, 75, 250);
+					tagFg = sf::Color(255, 244, 195);
+				}
+				else if (isSelected)
+				{
+					topTag = "SEL";
+					tagBg = sf::Color(22, 65, 98, 235);
+					tagBorder = sf::Color(100, 225, 255, 245);
+					tagFg = sf::Color(220, 250, 255);
+				}
+				else if (isComparing)
+				{
+					topTag = "CMP";
+					tagBg = sf::Color(22, 65, 98, 235);
+					tagBorder = sf::Color(100, 225, 255, 245);
+					tagFg = sf::Color(220, 250, 255);
+				}
+				else if (node->isViolation)
+				{
+					topTag = "!";
+					tagBg = sf::Color(108, 22, 34, 238);
+					tagBorder = sf::Color(255, 105, 115, 250);
+					tagFg = sf::Color(255, 235, 235);
+				}
+				else if (node->isRoot)
+				{
+					topTag = "MAX";
+					tagBg = sf::Color(92, 68, 16, 238);
+					tagBorder = sf::Color(255, 215, 75, 250);
+					tagFg = sf::Color(255, 244, 195);
+				}
+
+				if (!topTag.empty())
+				{
+					unsigned int tagSz = GameFonts::scaleFont(10u);
+					sf::Vector2f tb = GameFonts::measureGartuxText(topTag, tagSz, sf::Text::Bold, font);
+					float bw = tb.x + 14.0f;
+					float bh = 20.0f;
+					float bx = cx - bw * 0.5f;
+					float by = cy - r - bh - 5.0f;
+
+					UIProcedural::buildRoundedRectangle(badgeBodyVA, bx, by, bw, bh, bh * 0.5f, tagBg, tagBg, 8);
+					UIProcedural::buildRoundedRectangleOutline(badgeOutlineVA, bx, by, bw, bh, bh * 0.5f, 1.5f, tagBorder, tagBorder, 8);
+					window.draw(badgeBodyVA);
+					window.draw(badgeOutlineVA);
+
+					GameFonts::drawGartuxText(window, topTag, cx, by + bh * 0.5f, tagSz,
+						tagFg, sf::Text::Bold, font, true, true);
+				}
+
+				// Index label below tree node: [0], [1], ...
+				sf::Text idxTxt("[" + to_string(i) + "]", subFont, GameFonts::scaleFont(10u));
+				idxTxt.setFillColor(sf::Color(185, 205, 240, 225));
+				sf::FloatRect ib = idxTxt.getLocalBounds();
+				idxTxt.setOrigin(ib.left + ib.width * 0.5f, ib.top);
+				idxTxt.setPosition(cx, cy + r + 4.0f);
+				window.draw(idxTxt);
+			}
 		}
 	}
 
 	// If active heap is empty because Heap Sort completed, show completion header above Array View
 	if (treeCount == 0 && arrayCount > 0)
 	{
-		const HeapArrayCellLayout* firstCell = layout.getArrayCellAt(0);
-		const HeapArrayCellLayout* lastCell = layout.getArrayCellAt(arrayCount - 1);
-		float midX = (firstCell && lastCell) ? ((firstCell->x + lastCell->x + lastCell->w) * 0.5f) : 640.0f;
 		float msgY = layout.getArrayTopY() - 78.0f;
 
 		sf::Text doneBanner("HEAP SORT COMPLETE - ALL TREASURES SORTED ASCENDING!", font, GameFonts::scaleFont(18u));
@@ -1777,7 +1862,7 @@ void Renderer::drawHeap(sf::RenderWindow& window,
 		doneBanner.setFillColor(sf::Color(255, 220, 88));
 		sf::FloatRect db = doneBanner.getLocalBounds();
 		doneBanner.setOrigin(db.left + db.width * 0.5f, db.top + db.height * 0.5f);
-		doneBanner.setPosition(midX, msgY);
+		doneBanner.setPosition(boundsMidX, msgY);
 		window.draw(doneBanner);
 	}
 
@@ -1837,121 +1922,163 @@ void Renderer::drawHeap(sf::RenderWindow& window,
 			}
 		}
 	}
-
-	// ---- PASS 4: Synchronised Array Cells ----
-	for (int i = 0; i < arrayCount; i++)
+	else
 	{
-		const HeapArrayCellLayout* cell = layout.getArrayCellAt(i);
-		if (cell == nullptr) continue;
-
-		float x = cell->x;
-		float y = cell->y;
-
-		// Synchronised animated swap interpolation in Array View!
-		if (animatingSwap && (i == swapA || i == swapB))
+		// Compact multi-row region header above the top row
+		string regStr = "";
+		if (activeHeapSize > 0)
 		{
-			int otherIdx = (i == swapA) ? swapB : swapA;
-			const HeapArrayCellLayout* otherCell = layout.getArrayCellAt(otherIdx);
-			if (otherCell != nullptr)
+			regStr += "ACTIVE HEAP [0.." + to_string(activeHeapSize - 1) + "] (" + to_string(activeHeapSize) + ")";
+		}
+		if (activeHeapSize < arrayCount)
+		{
+			if (!regStr.empty()) regStr += "   |   ";
+			regStr += "SORTED REGION [" + to_string(activeHeapSize) + ".." + to_string(arrayCount - 1) +
+				"] (" + to_string(arrayCount - activeHeapSize) + ")";
+		}
+		sf::Text hdr(regStr, subFont, GameFonts::scaleFont(11u));
+		hdr.setStyle(sf::Text::Bold);
+		hdr.setFillColor(sf::Color(195, 235, 210));
+		sf::FloatRect hb = hdr.getLocalBounds();
+		hdr.setOrigin(hb.left + hb.width * 0.5f, hb.top + hb.height);
+		hdr.setPosition(boundsMidX, layout.getArrayTopY() - 14.0f);
+		window.draw(hdr);
+	}
+
+	// ---- PASS 4: Synchronised Array Cells (2 Z-order sub-passes so flying swap cells render on top) ----
+	for (int zPass = 0; zPass < 2; zPass++)
+	{
+		for (int i = 0; i < arrayCount; i++)
+		{
+			bool isFlyingCell = (animatingSwap && (i == swapA || i == swapB));
+			if ((zPass == 0 && isFlyingCell) || (zPass == 1 && !isFlyingCell)) continue;
+
+			const HeapArrayCellLayout* cell = layout.getArrayCellAt(i);
+			if (cell == nullptr) continue;
+
+			float x = cell->x;
+			float y = cell->y;
+
+			// Synchronised animated swap interpolation in Array View!
+			if (isFlyingCell)
 			{
-				x = cell->x + (otherCell->x - cell->x) * swapT;
-				y = cell->y + (otherCell->y - cell->y) * swapT;
-				float hop = std::sin(swapT * 3.14159265f) * 16.0f * ((i == swapA) ? -1.0f : 1.0f);
-				y += hop;
+				int otherIdx = (i == swapA) ? swapB : swapA;
+				const HeapArrayCellLayout* otherCell = layout.getArrayCellAt(otherIdx);
+				if (otherCell != nullptr)
+				{
+					x = cell->x + (otherCell->x - cell->x) * swapT;
+					y = cell->y + (otherCell->y - cell->y) * swapT;
+					float hop = std::sin(swapT * 3.14159265f) * 16.0f * ((i == swapA) ? -1.0f : 1.0f);
+					y += hop;
+				}
+			}
+
+			bool isSelected = (selectedIndex == i);
+			bool isHovered = (hoveredIndex == i);
+			bool isRecommended = (recommendedIndex == i);
+			bool isSwapping = (hasSwapHighlight && (i == swapA || i == swapB));
+			bool isComparing = (i == cmpA || i == cmpB);
+			bool isHeapify = (i == heapifyIdx);
+			bool isExtract = (i == extractIdx);
+			bool isJustSorted = (i == markSortedIdx);
+
+			sf::Color fillCol(22, 42, 66, 225);
+			sf::Color borderCol(90, 210, 155, 215);
+			float borderThick = 2.0f;
+
+			if (cell->isSorted)
+			{
+				fillCol = (isJustSorted || sortCelebrate) ? sf::Color(92, 68, 22, 240) : sf::Color(54, 42, 22, 225);
+				borderCol = sf::Color(250, 200, 75, 240);
+				borderThick = isJustSorted ? 3.2f : 2.2f;
+			}
+			else if (isSwapping || isExtract)
+			{
+				fillCol = sf::Color(98, 72, 20, 240);
+				borderCol = sf::Color(255, 225, 95, 255);
+				borderThick = 3.2f;
+			}
+			else if (isSelected || isComparing || isHeapify)
+			{
+				fillCol = sf::Color(22, 64, 98, 238);
+				borderCol = sf::Color(100, 225, 255, 250);
+				borderThick = 3.0f;
+			}
+			else if (cell->isViolation)
+			{
+				fillCol = sf::Color(92, 24, 38, 235);
+				borderCol = sf::Color(255, 95, 105, 245);
+				borderThick = 2.8f;
+			}
+			else if (cell->isRoot || isRecommended)
+			{
+				fillCol = sf::Color(72, 56, 20, 235);
+				borderCol = sf::Color(255, 215, 80, 245);
+				borderThick = 2.6f;
+			}
+
+			if (isHovered)
+			{
+				borderCol = sf::Color(255, 248, 220, 255);
+				borderThick = 3.2f;
+			}
+
+			sf::RectangleShape box(sf::Vector2f(cell->w, cell->h));
+			box.setPosition(x, y);
+			box.setFillColor(fillCol);
+			box.setOutlineThickness(borderThick);
+			box.setOutlineColor(borderCol);
+			window.draw(box);
+
+			// Subtle inner double-border for sorted region cells (accessibility shape distinction)
+			if (cell->isSorted)
+			{
+				sf::RectangleShape inner(sf::Vector2f(cell->w - 6.0f, cell->h - 6.0f));
+				inner.setPosition(x + 3.0f, y + 3.0f);
+				inner.setFillColor(sf::Color::Transparent);
+				inner.setOutlineThickness(1.0f);
+				inner.setOutlineColor(sf::Color(255, 225, 120, 120));
+				window.draw(inner);
+			}
+
+			// Cell value
+			sf::Text valTxt(to_string(cell->value), subFont, GameFonts::scaleFont(14u));
+			valTxt.setStyle(sf::Text::Bold);
+			valTxt.setFillColor(cell->isSorted ? sf::Color(255, 238, 175) : sf::Color::White);
+			sf::FloatRect vb = valTxt.getLocalBounds();
+			valTxt.setOrigin(vb.left + vb.width * 0.5f, vb.top + vb.height * 0.5f);
+			valTxt.setPosition(x + cell->w * 0.5f, y + cell->h * 0.45f);
+			window.draw(valTxt);
+
+			// Tiny corner status tag inside cell (SRT / SWP / EXT / SEL / CMP / ! / MAX)
+			string cellTag = "";
+			if (cell->isSorted) cellTag = "SRT";
+			else if (isSwapping) cellTag = "SWP";
+			else if (isExtract) cellTag = "EXT";
+			else if (isSelected) cellTag = "SEL";
+			else if (isComparing) cellTag = "CMP";
+			else if (cell->isViolation) cellTag = "!";
+			else if (cell->isRoot) cellTag = "MAX";
+
+			if (!cellTag.empty())
+			{
+				GameFonts::drawGartuxText(window, cellTag,
+					x + cell->w * 0.5f, y + cell->h - 9.0f, GameFonts::scaleFont(8u),
+					cell->isViolation ? sf::Color(255, 145, 150) : sf::Color(255, 225, 120),
+					sf::Text::Bold, font, true, true);
+			}
+
+			// Fixed array slot index below cell (anchored at slot position cell->x, cell->y)
+			if (zPass == 0 || !isFlyingCell)
+			{
+				sf::Text idxTxt("[" + to_string(i) + "]", subFont, GameFonts::scaleFont(10u));
+				idxTxt.setFillColor(cell->isSorted ? sf::Color(245, 205, 100, 220) : sf::Color(175, 198, 238, 220));
+				sf::FloatRect ib = idxTxt.getLocalBounds();
+				idxTxt.setOrigin(ib.left + ib.width * 0.5f, ib.top);
+				idxTxt.setPosition(cell->x + cell->w * 0.5f, cell->y + cell->h + 5.0f);
+				window.draw(idxTxt);
 			}
 		}
-
-		bool isSelected = (selectedIndex == i);
-		bool isHovered = (hoveredIndex == i);
-		bool isSwapping = (animatingSwap && (i == swapA || i == swapB));
-		bool isComparing = (i == cmpA || i == cmpB);
-		bool isJustSorted = (i == markSortedIdx);
-
-		sf::Color fillCol(22, 42, 66, 225);
-		sf::Color borderCol(90, 210, 155, 215);
-		float borderThick = 2.0f;
-
-		if (cell->isSorted)
-		{
-			fillCol = isJustSorted ? sf::Color(92, 68, 22, 240) : sf::Color(54, 42, 22, 225);
-			borderCol = sf::Color(250, 200, 75, 240);
-			borderThick = isJustSorted ? 3.2f : 2.2f;
-		}
-		else if (isSwapping)
-		{
-			fillCol = sf::Color(98, 72, 20, 240);
-			borderCol = sf::Color(255, 225, 95, 255);
-			borderThick = 3.2f;
-		}
-		else if (isSelected || isComparing)
-		{
-			fillCol = sf::Color(22, 64, 98, 238);
-			borderCol = sf::Color(100, 225, 255, 250);
-			borderThick = 3.0f;
-		}
-		else if (cell->isViolation)
-		{
-			fillCol = sf::Color(92, 24, 38, 235);
-			borderCol = sf::Color(255, 95, 105, 245);
-			borderThick = 2.8f;
-		}
-		else if (cell->isRoot)
-		{
-			fillCol = sf::Color(72, 56, 20, 235);
-			borderCol = sf::Color(255, 215, 80, 245);
-			borderThick = 2.6f;
-		}
-
-		if (isHovered)
-		{
-			borderCol = sf::Color(255, 248, 220, 255);
-			borderThick = 3.2f;
-		}
-
-		sf::RectangleShape box(sf::Vector2f(cell->w, cell->h));
-		box.setPosition(x, y);
-		box.setFillColor(fillCol);
-		box.setOutlineThickness(borderThick);
-		box.setOutlineColor(borderCol);
-		window.draw(box);
-
-		// Subtle inner double-border for sorted region cells (accessibility shape distinction)
-		if (cell->isSorted)
-		{
-			sf::RectangleShape inner(sf::Vector2f(cell->w - 6.0f, cell->h - 6.0f));
-			inner.setPosition(x + 3.0f, y + 3.0f);
-			inner.setFillColor(sf::Color::Transparent);
-			inner.setOutlineThickness(1.0f);
-			inner.setOutlineColor(sf::Color(255, 225, 120, 120));
-			window.draw(inner);
-		}
-
-		// Cell value
-		sf::Text valTxt(to_string(cell->value), subFont, GameFonts::scaleFont(14u));
-		valTxt.setStyle(sf::Text::Bold);
-		valTxt.setFillColor(cell->isSorted ? sf::Color(255, 238, 175) : sf::Color::White);
-		sf::FloatRect vb = valTxt.getLocalBounds();
-		valTxt.setOrigin(vb.left + vb.width * 0.5f, vb.top + vb.height * 0.5f);
-		valTxt.setPosition(x + cell->w * 0.5f, y + cell->h * 0.45f);
-		window.draw(valTxt);
-
-		// Tiny corner status tag inside cell (MAX / ! / OK / SRT)
-		string cellTag = cell->isSorted ? "SRT" : (cell->isViolation ? "!" : (cell->isRoot ? "MAX" : ""));
-		if (!cellTag.empty())
-		{
-			GameFonts::drawGartuxText(window, cellTag,
-				x + cell->w * 0.5f, y + cell->h - 9.0f, GameFonts::scaleFont(8u),
-				cell->isViolation ? sf::Color(255, 145, 150) : sf::Color(255, 225, 120),
-				sf::Text::Bold, font, true, true);
-		}
-
-		// Fixed array slot index below cell (anchored at slot position cell->x, cell->y)
-		sf::Text idxTxt("[" + to_string(i) + "]", subFont, GameFonts::scaleFont(10u));
-		idxTxt.setFillColor(cell->isSorted ? sf::Color(245, 205, 100, 220) : sf::Color(175, 198, 238, 220));
-		sf::FloatRect ib = idxTxt.getLocalBounds();
-		idxTxt.setOrigin(ib.left + ib.width * 0.5f, ib.top);
-		idxTxt.setPosition(cell->x + cell->w * 0.5f, cell->y + cell->h + 5.0f);
-		window.draw(idxTxt);
 	}
 }
 
@@ -1972,8 +2099,8 @@ void Renderer::drawHeapHoverTooltip(sf::RenderWindow& window,
 	const sf::Font* subFontPtr = GameFonts::manlineSlabsFont();
 	const sf::Font& subFont = (subFontPtr != nullptr) ? *subFontPtr : font;
 
-	float boxW = 310.0f;
-	float boxH = 148.0f;
+	float boxW = 315.0f;
+	float boxH = 152.0f;
 	float bx = screenMousePos.x + 18.0f;
 	float by = screenMousePos.y + 18.0f;
 	if (bx + boxW > windowSize.x - 10.0f) bx = screenMousePos.x - boxW - 14.0f;
@@ -1994,12 +2121,15 @@ void Renderer::drawHeapHoverTooltip(sf::RenderWindow& window,
 	int lIdx = 2 * hoveredIndex + 1;
 	int rIdx = 2 * hoveredIndex + 2;
 
-	string parentStr = (cell->inActiveHeap && pIdx >= 0 && pIdx < activeSz)
-		? ("[" + to_string(pIdx) + "]=" + to_string(layout.getArrayCellAt(pIdx)->value)) : "none";
-	string leftStr = (cell->inActiveHeap && lIdx < activeSz)
-		? ("[" + to_string(lIdx) + "]=" + to_string(layout.getArrayCellAt(lIdx)->value)) : "none";
-	string rightStr = (cell->inActiveHeap && rIdx < activeSz)
-		? ("[" + to_string(rIdx) + "]=" + to_string(layout.getArrayCellAt(rIdx)->value)) : "none";
+	const HeapArrayCellLayout* pCell = (cell->inActiveHeap && pIdx >= 0 && pIdx < activeSz) ? layout.getArrayCellAt(pIdx) : nullptr;
+	const HeapArrayCellLayout* lCell = (cell->inActiveHeap && lIdx < activeSz) ? layout.getArrayCellAt(lIdx) : nullptr;
+	const HeapArrayCellLayout* rCell = (cell->inActiveHeap && rIdx < activeSz) ? layout.getArrayCellAt(rIdx) : nullptr;
+	const HeapNodeVisualLayout* tNode = cell->inActiveHeap ? layout.getTreeNodeAt(hoveredIndex) : nullptr;
+
+	string parentStr = (pCell != nullptr) ? ("[" + to_string(pIdx) + "]=" + to_string(pCell->value)) : "none";
+	string leftStr = (lCell != nullptr) ? ("[" + to_string(lIdx) + "]=" + to_string(lCell->value)) : "none";
+	string rightStr = (rCell != nullptr) ? ("[" + to_string(rIdx) + "]=" + to_string(rCell->value)) : "none";
+	string depthStr = (tNode != nullptr) ? ("   |   Depth: " + to_string(tNode->depth)) : "";
 	string statusStr = cell->isSorted ? "SORTED REGION (Locked)"
 		: (cell->isViolation ? "VIOLATION [!] (Parent < Child)"
 			: (cell->isRoot ? "ROOT MAXIMUM [MAX]" : "ACTIVE HEAP [OK]"));
@@ -2013,7 +2143,7 @@ void Renderer::drawHeapHoverTooltip(sf::RenderWindow& window,
 
 	string bodyStr =
 		"Status: " + statusStr + "\n" +
-		"Parent: " + parentStr + "\n" +
+		"Parent: " + parentStr + depthStr + "\n" +
 		"Left: " + leftStr + "   Right: " + rightStr + "\n" +
 		"Region: " + string(cell->inActiveHeap ? "Active Heap" : "Sorted Suffix");
 	GameFonts::drawGartuxText(window, bodyStr, bx + 12.0f, by + 40.0f,

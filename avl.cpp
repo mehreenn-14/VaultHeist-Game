@@ -210,7 +210,7 @@ bool AVLTree::insertKey(int key, bool autoBalance)
 	if (root != nullptr)
 		root->parent = nullptr;
 	logEvent(EVENT_DONE, getNodeId(getRoot()), 0, 0, EVENT_SIDE_ROOT,
-		key, 0, 0, getSize(getRoot()));
+		key, insertedFlag ? 1 : 0, 0, getSize(getRoot()));
 	return insertedFlag;
 }
 
@@ -308,7 +308,7 @@ int AVLTree::countRank(int key, bool includeEqual)
 	return result;
 }
 
-AVLNode* AVLTree::findById(AVLNode* node, int targetId)
+AVLNode* AVLTree::findById(AVLNode* node, int targetId) const
 {
 	if (node == nullptr)
 		return nullptr;
@@ -371,6 +371,31 @@ bool AVLTree::isBalancedNode(AVLNode* node)
 	if (balance < -1 || balance > 1)
 		return false;
 	return isBalancedNode(node->leftAVL()) && isBalancedNode(node->rightAVL());
+}
+
+bool AVLTree::checkNodeStructure(AVLNode* node, AVLNode* low, AVLNode* high)
+{
+	if (node == nullptr)
+		return true;
+	if (low != nullptr && node->key <= low->key)
+		return false;
+	if (high != nullptr && node->key >= high->key)
+		return false;
+	if (node->left != nullptr && node->left->parent != node)
+		return false;
+	if (node->right != nullptr && node->right->parent != node)
+		return false;
+	if (!checkNodeStructure(node->leftAVL(), low, node))
+		return false;
+	if (!checkNodeStructure(node->rightAVL(), node, high))
+		return false;
+	int expectedHeight = 1 + maxOf(getHeight(node->leftAVL()), getHeight(node->rightAVL()));
+	if (node->height != expectedHeight)
+		return false;
+	int expectedSize = 1 + getSize(node->leftAVL()) + getSize(node->rightAVL());
+	if (node->size != expectedSize)
+		return false;
+	return true;
 }
 
 bool AVLTree::checkNode(AVLNode* node, AVLNode* low, AVLNode* high)
@@ -489,22 +514,58 @@ bool AVLTree::writeNodeBuf(AVLNode* node, char* buffer, int capacity, int& lengt
 
 AVLNode* AVLTree::readNode(fstream& file, bool& success)
 {
-	char marker;
-	if (!(file >> marker))
+	string token;
+	if (!(file >> token))
 	{
 		success = false;
 		return nullptr;
 	}
-	if (marker == '#')
+	if (token == "#")
 		return nullptr;
 
-	file.putback(marker);
-	int key;
-	if (!(file >> key))
+	int pos = 0;
+	int tLen = static_cast<int>(token.length());
+	bool negative = false;
+	if (pos < tLen && token[pos] == '-')
+	{
+		negative = true;
+		pos++;
+	}
+	else if (pos < tLen && token[pos] == '+')
+	{
+		pos++;
+	}
+
+	int maximum = static_cast<int>((~0u) >> 1);
+	int minimum = -maximum - 1;
+	long long limit = negative ? (static_cast<long long>(maximum) + 1) : static_cast<long long>(maximum);
+	long long parsed = 0;
+	int digitCount = 0;
+	while (pos < tLen && token[pos] >= '0' && token[pos] <= '9')
+	{
+		int digit = token[pos] - '0';
+		if (parsed > (limit - digit) / 10)
+		{
+			success = false;
+			return nullptr;
+		}
+		parsed = parsed * 10 + digit;
+		pos++;
+		digitCount++;
+	}
+	if (digitCount == 0 || pos != tLen)
 	{
 		success = false;
 		return nullptr;
 	}
+
+	int key;
+	if (negative && parsed == static_cast<long long>(maximum) + 1)
+		key = minimum;
+	else if (negative)
+		key = -static_cast<int>(parsed);
+	else
+		key = static_cast<int>(parsed);
 
 	AVLNode* node = new AVLNode(getNextId(), key);
 	node->left = readNode(file, success);
@@ -538,6 +599,11 @@ AVLNode* AVLTree::parseNode(const char* buffer, int& position, bool& success)
 	if (buffer[position] == '#')
 	{
 		position++;
+		if (buffer[position] != '\0' && buffer[position] != ' ' &&
+			buffer[position] != '\t' && buffer[position] != '\r' && buffer[position] != '\n')
+		{
+			success = false;
+		}
 		return nullptr;
 	}
 
@@ -609,13 +675,16 @@ AVLNode* AVLTree::parseNode(const char* buffer, int& position, bool& success)
 }
 
 
-bool AVLTree::finishLoad(AVLNode* newRoot, AVLNode* oldRoot, int oldNextId, bool success, bool wasRecording)
+bool AVLTree::finishLoad(AVLNode* newRoot, AVLNode* oldRoot, int oldNextId, bool success, bool wasRecording, bool requireBalanced)
 {
 	root = newRoot;
 	if (root != nullptr)
 		root->parent = nullptr;
 	if (success)
-		success = isValid();
+	{
+		success = requireBalanced ? isValid()
+			: ((root == nullptr || root->parent == nullptr) && checkNodeStructure(getRoot(), nullptr, nullptr));
+	}
 	if (!success)
 	{
 		destroyTree(newRoot);
@@ -628,12 +697,15 @@ bool AVLTree::finishLoad(AVLNode* newRoot, AVLNode* oldRoot, int oldNextId, bool
 	lastRotation = NONE;
 	rotationCount = 0;
 	stepCount = 0;
+	comparisonCount = 0;
+	insertedFlag = false;
+	removedFlag = false;
 	eventLog.clear();
 	eventLog.setRecording(wasRecording);
 	return true;
 }
 
-//3.1 - balance factor (5.4)
+//3.1 - balance factor 
 
 int AVLTree::balanceFactor(const AVLNode* node) const
 {
@@ -642,10 +714,12 @@ int AVLTree::balanceFactor(const AVLNode* node) const
 	return getHeight(node->leftAVL()) - getHeight(node->rightAVL());
 }
 
-//3.2 & 3.3 - rotations and manual repair (5.4)
+//3.2 & 3.3 - rotations and manual repair 
 
 AVLNode* AVLTree::rotateLeft(AVLNode* z)
 {
+	if (z == nullptr || z->right == nullptr)
+		return z;
 	AVLNode* y = z->rightAVL();
 	AVLNode* T2 = y->leftAVL();
 
@@ -664,6 +738,8 @@ AVLNode* AVLTree::rotateLeft(AVLNode* z)
 
 AVLNode* AVLTree::rotateRight(AVLNode* z)
 {
+	if (z == nullptr || z->left == nullptr)
+		return z;
 	AVLNode* y = z->leftAVL();
 	AVLNode* T2 = y->rightAVL();
 
@@ -696,7 +772,7 @@ bool AVLTree::rotateAtNode(int pivotId, bool leftRotation)
 	return rotated;
 }
 
-//3.4 - insert, delete and auto rebalancing (5.4)
+//3.4 - insert, delete and auto rebalancing 
 AVLNode* AVLTree::rebalance(AVLNode* node)
 {
 	if (node == nullptr)
@@ -834,7 +910,12 @@ AVLNode* AVLTree::findNodeById(int targetId)
 	return findById(getRoot(), targetId);
 }
 
-//3.5 - order statistics (5.4)
+AVLNode* AVLTree::findNodeById(int targetId) const
+{
+	return findById(getRoot(), targetId);
+}
+
+//3.5 
 
 //O(log n)
 AVLNode* AVLTree::kth(int k)
@@ -854,7 +935,7 @@ AVLNode* AVLTree::kth(int k)
 		//if k matches leftSize + 1, this node is the exact k-th smallest
 		if (k == leftSize + 1)
 		{
-			logEvent(EVENT_DONE, node->id, 0, 0, EVENT_SIDE_ROOT, node->key, 1, 0, k);
+			logEvent(EVENT_DONE, node->id, 0, 0, EVENT_SIDE_ROOT, node->key, 1, 0, getSize(getRoot()));
 			return node;
 		}
 		if (k <= leftSize)
@@ -910,7 +991,7 @@ bool AVLTree::validateSizes()
 	return checkSizes(getRoot());
 }
 
-//reading and writing functions (section 8)
+//reading and writing functions 
 
 //saves the tree to a file stream in preorder with '#' null markers
 void AVLTree::writePreorder(fstream& file) const
@@ -933,7 +1014,7 @@ bool AVLTree::readPreorder(fstream& file)
 	char extra;
 	if (success && (file >> extra))
 		success = false;
-	return finishLoad(newRoot, oldRoot, oldNextId, success, wasRecording);
+	return finishLoad(newRoot, oldRoot, oldNextId, success, wasRecording, true);
 }
 
 //serializes the tree into a text buffer for undo snapshots
@@ -971,5 +1052,25 @@ bool AVLTree::restoreFromBuffer(const char* buffer)
 	skipSpaces(buffer, position);
 	if (buffer[position] != '\0')
 		success = false;
-	return finishLoad(newRoot, oldRoot, oldNextId, success, wasRecording);
+	return finishLoad(newRoot, oldRoot, oldNextId, success, wasRecording, true);
+}
+
+bool AVLTree::restoreFromBufferUnchecked(const char* buffer)
+{
+	if (buffer == nullptr)
+		return false;
+
+	bool wasRecording = eventLog.isRecording();
+	eventLog.setRecording(false);
+	AVLNode* oldRoot = getRoot();
+	int oldNextId = nextId;
+	root = nullptr;
+	nextId = 1;
+	int position = 0;
+	bool success = true;
+	AVLNode* newRoot = parseNode(buffer, position, success);
+	skipSpaces(buffer, position);
+	if (buffer[position] != '\0')
+		success = false;
+	return finishLoad(newRoot, oldRoot, oldNextId, success, wasRecording, false);
 }

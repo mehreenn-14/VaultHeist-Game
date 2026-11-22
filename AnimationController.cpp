@@ -16,6 +16,7 @@ AnimationController::AnimationController()
 		currentY[i] = 0.0f;
 		targetX[i] = 0.0f;
 		targetY[i] = 0.0f;
+		nodeHighlightMode[i] = -1;
 	}
 
 	currentEventIndex = 0;
@@ -33,7 +34,26 @@ AnimationController::AnimationController()
 	activeRotatePivotId = 0;
 	activeRotateType = NONE;
 	activeAlertNodeId = 0;
-	// removed: subtree highlight not implemented
+	activeInsertNodeId = 0;
+	activeSwapNodeA = 0;
+	activeSwapNodeB = 0;
+	activeUpdatedNodeId = 0;
+	activeDuplicateNodeId = 0;
+}
+
+void AnimationController::clearTransientHighlights()
+{
+	activeVisitNodeId = 0;
+	activeCompareNodeId = 0;
+	activeCompareResult = 0;
+	activeRotatePivotId = 0;
+	activeRotateType = NONE;
+	activeAlertNodeId = 0;
+	activeInsertNodeId = 0;
+	activeSwapNodeA = 0;
+	activeSwapNodeB = 0;
+	activeUpdatedNodeId = 0;
+	activeDuplicateNodeId = 0;
 }
 
 float AnimationController::computeEventProgress() const
@@ -132,6 +152,7 @@ void AnimationController::startOperationAnimation(const LayoutEngine& newLayout,
 		}
 		midX[i] = (startX[i] + targetX[i]) * 0.5f;
 		midY[i] = (startY[i] + targetY[i]) * 0.5f;
+		nodeHighlightMode[i] = -1;
 	}
 
 	// Check if log has a two-step double rotation (child EVENT_ROTATE has otherNodeId > 0)
@@ -154,6 +175,8 @@ void AnimationController::startOperationAnimation(const LayoutEngine& newLayout,
 	{
 		int childIdx = -1;
 		int upperIdx = -1;
+		const NodeVisualLayout* upperLayout = newLayout.findNodeById(upperPivotId);
+		int grandId = (upperLayout != nullptr) ? upperLayout->parentId : 0;
 		for (int i = 0; i < cachedCount; i++)
 		{
 			if (cachedIds[i] == childPivotId) childIdx = i;
@@ -168,8 +191,7 @@ void AnimationController::startOperationAnimation(const LayoutEngine& newLayout,
 			midY[childIdx] = startY[childIdx] + 44.0f;
 			for (int i = 0; i < cachedCount; i++)
 			{
-				if (i != upperIdx && i != childIdx &&
-					targetX[i] == startX[upperIdx] && targetY[i] == startY[upperIdx])
+				if (grandId > 0 && cachedIds[i] == grandId && i != upperIdx && i != childIdx)
 				{
 					midX[i] = startX[childIdx];
 					midY[i] = startY[childIdx];
@@ -181,10 +203,23 @@ void AnimationController::startOperationAnimation(const LayoutEngine& newLayout,
 	totalEvents = log.getCount();
 	currentEventIndex = 0;
 	eventTimer = 0.0f;
-	tweenProgress = 0.0f;
-	active = (totalEvents > 0);
 	paused = false;
 
+	if (totalEvents <= 0)
+	{
+		tweenProgress = 1.0f;
+		active = false;
+		clearTransientHighlights();
+		for (int i = 0; i < cachedCount; i++)
+		{
+			currentX[i] = targetX[i];
+			currentY[i] = targetY[i];
+		}
+		return;
+	}
+
+	tweenProgress = 0.0f;
+	active = true;
 	applyEventStateUpTo(0, log);
 }
 
@@ -229,6 +264,7 @@ void AnimationController::snapToTarget(const LayoutEngine& layout)
 	{
 		cachedCount = MAX_LAYOUT_NODES;
 	}
+	hasDoubleRotationStage = false;
 	for (int i = 0; i < cachedCount; i++)
 	{
 		const NodeVisualLayout* n = layout.getNodeAt(i);
@@ -237,19 +273,22 @@ void AnimationController::snapToTarget(const LayoutEngine& layout)
 			cachedIds[i] = n->id;
 			startX[i] = n->x;
 			startY[i] = n->y;
+			midX[i] = n->x;
+			midY[i] = n->y;
 			currentX[i] = n->x;
 			currentY[i] = n->y;
 			targetX[i] = n->x;
 			targetY[i] = n->y;
+			nodeHighlightMode[i] = -1;
 		}
 	}
+	totalEvents = 0;
+	currentEventIndex = 0;
+	eventTimer = 0.0f;
 	tweenProgress = 1.0f;
+	paused = false;
 	active = false;
-	activeVisitNodeId = 0;
-	activeCompareNodeId = 0;
-	activeRotatePivotId = 0;
-	activeRotateType = NONE;
-	activeAlertNodeId = 0;
+	clearTransientHighlights();
 }
 
 void AnimationController::replay(const LayoutEngine& layout, const EventLog& log)
@@ -258,6 +297,7 @@ void AnimationController::replay(const LayoutEngine& layout, const EventLog& log
 	{
 		currentX[i] = startX[i];
 		currentY[i] = startY[i];
+		nodeHighlightMode[i] = -1;
 	}
 	totalEvents = log.getCount();
 	if (totalEvents > 0)
@@ -277,12 +317,11 @@ void AnimationController::replay(const LayoutEngine& layout, const EventLog& log
 
 void AnimationController::applyEventStateUpTo(int index, const EventLog& log)
 {
-	activeVisitNodeId = 0;
-	activeCompareNodeId = 0;
-	activeCompareResult = 0;
-	activeRotatePivotId = 0;
-	activeRotateType = NONE;
-	activeAlertNodeId = 0;
+	clearTransientHighlights();
+	for (int i = 0; i < cachedCount; i++)
+	{
+		nodeHighlightMode[i] = -1;
+	}
 
 	int count = log.getCount();
 	if (count <= 0)
@@ -292,33 +331,61 @@ void AnimationController::applyEventStateUpTo(int index, const EventLog& log)
 	if (index < 0) index = 0;
 	if (index >= count) index = count - 1;
 
+	// Accumulate subtree highlight states up to current event index
 	for (int i = 0; i <= index; i++)
 	{
 		const AVLTreeEvent* ev = log.getEvent(i);
-		if (ev == nullptr) continue;
+		if (ev != nullptr && ev->type == EVENT_HIGHLIGHT_SUBTREE && ev->nodeId != 0)
+		{
+			for (int j = 0; j < cachedCount; j++)
+			{
+				if (cachedIds[j] == ev->nodeId)
+				{
+					nodeHighlightMode[j] = ev->mode;
+					break;
+				}
+			}
+		}
+	}
 
-		if (ev->type == EVENT_VISIT)
-		{
-			activeVisitNodeId = ev->nodeId;
-		}
-		else if (ev->type == EVENT_COMPARE)
-		{
-			activeCompareNodeId = ev->nodeId;
-			activeCompareResult = ev->result;
-		}
-		else if (ev->type == EVENT_ROTATE)
-		{
-			activeRotatePivotId = ev->nodeId;
-			activeRotateType = ev->rotation;
-		}
-		else if (ev->type == EVENT_BALANCE_ALERT)
-		{
-			activeAlertNodeId = ev->nodeId;
-		}
-		else if (ev->type == EVENT_DONE)
-		{
-			activeVisitNodeId = ev->nodeId;
-		}
+	// Apply transient highlight for the exact current event only
+	const AVLTreeEvent* cur = log.getEvent(index);
+	if (cur == nullptr) return;
+
+	if (cur->type == EVENT_VISIT)
+	{
+		activeVisitNodeId = cur->nodeId;
+	}
+	else if (cur->type == EVENT_COMPARE)
+	{
+		activeCompareNodeId = cur->nodeId;
+		activeCompareResult = cur->result;
+	}
+	else if (cur->type == EVENT_INSERT)
+	{
+		activeInsertNodeId = cur->nodeId;
+	}
+	else if (cur->type == EVENT_SWAP_VALUE)
+	{
+		activeSwapNodeA = cur->nodeId;
+		activeSwapNodeB = cur->otherNodeId;
+	}
+	else if (cur->type == EVENT_ROTATE)
+	{
+		activeRotatePivotId = cur->nodeId;
+		activeRotateType = cur->rotation;
+	}
+	else if (cur->type == EVENT_UPDATE_HEIGHT || cur->type == EVENT_UPDATE_SIZE)
+	{
+		activeUpdatedNodeId = cur->nodeId;
+	}
+	else if (cur->type == EVENT_BALANCE_ALERT)
+	{
+		activeAlertNodeId = cur->nodeId;
+	}
+	else if (cur->type == EVENT_DUPLICATE)
+	{
+		activeDuplicateNodeId = cur->nodeId;
 	}
 }
 
@@ -362,6 +429,7 @@ void AnimationController::update(float dt, const EventLog& log)
 		if (currentEventIndex >= totalEvents - 1 && tweenProgress >= 1.0f && eventTimer >= eventStepDuration)
 		{
 			active = false;
+			clearTransientHighlights();
 		}
 	}
 
@@ -371,11 +439,19 @@ void AnimationController::update(float dt, const EventLog& log)
 void AnimationController::togglePause()
 {
 	paused = !paused;
+	if (!paused && totalEvents > 0 && currentEventIndex < totalEvents - 1)
+	{
+		active = true;
+	}
 }
 
 void AnimationController::setPaused(bool isPaused)
 {
 	paused = isPaused;
+	if (!paused && totalEvents > 0 && currentEventIndex < totalEvents - 1)
+	{
+		active = true;
+	}
 }
 
 bool AnimationController::isPaused() const
@@ -489,6 +565,18 @@ bool AnimationController::getAnimatedPosition(int nodeId, float& outX, float& ou
 	return false;
 }
 
+int AnimationController::getNodeHighlightMode(int nodeId) const
+{
+	for (int i = 0; i < cachedCount; i++)
+	{
+		if (cachedIds[i] == nodeId)
+		{
+			return nodeHighlightMode[i];
+		}
+	}
+	return -1;
+}
+
 int AnimationController::getActiveVisitNodeId() const
 {
 	return activeVisitNodeId;
@@ -519,6 +607,31 @@ int AnimationController::getActiveAlertNodeId() const
 	return activeAlertNodeId;
 }
 
+int AnimationController::getActiveInsertNodeId() const
+{
+	return activeInsertNodeId;
+}
+
+int AnimationController::getActiveSwapNodeA() const
+{
+	return activeSwapNodeA;
+}
+
+int AnimationController::getActiveSwapNodeB() const
+{
+	return activeSwapNodeB;
+}
+
+int AnimationController::getActiveUpdatedNodeId() const
+{
+	return activeUpdatedNodeId;
+}
+
+int AnimationController::getActiveDuplicateNodeId() const
+{
+	return activeDuplicateNodeId;
+}
+
 string AnimationController::formatEventDescription(const AVLTreeEvent* ev, const LayoutEngine& layout) const
 {
 	if (ev == nullptr)
@@ -531,7 +644,7 @@ string AnimationController::formatEventDescription(const AVLTreeEvent* ev, const
 
 	if (ev->type == EVENT_VISIT)
 	{
-		return "VISIT room " + nodeLabel + " (+1 alarm)";
+		return "VISIT room " + nodeLabel;
 	}
 	else if (ev->type == EVENT_COMPARE)
 	{
@@ -548,6 +661,10 @@ string AnimationController::formatEventDescription(const AVLTreeEvent* ev, const
 	}
 	else if (ev->type == EVENT_SWAP_VALUE)
 	{
+		if (ev->parentId != 0)
+		{
+			return "MIRROR children of room [" + to_string(ev->key) + "]";
+		}
 		return "SWAP_VALUE " + to_string(ev->oldValue) + " <-> " + to_string(ev->newValue);
 	}
 	else if (ev->type == EVENT_ROTATE)
@@ -765,9 +882,16 @@ void HeapAnimationController::rebuildDisplayStateAt(int eventIdx, const HeapEven
 
 		bool isCurrent = (i == eventIdx);
 
-		if (ev->type == HEAP_EVENT_INSERT)
+		if (ev->type == HEAP_EVENT_BUILD)
 		{
-			if (ev->indexA >= 0 && displayTotalSize < MAX_LAYOUT_NODES)
+			if (ev->heapSize >= 0 && ev->heapSize <= displayTotalSize)
+			{
+				displayHeapSize = ev->heapSize;
+			}
+		}
+		else if (ev->type == HEAP_EVENT_INSERT)
+		{
+			if (ev->indexA >= 0 && ev->indexA <= displayTotalSize && displayTotalSize < MAX_LAYOUT_NODES)
 			{
 				for (int k = displayTotalSize; k > ev->indexA; k--)
 				{
@@ -775,12 +899,12 @@ void HeapAnimationController::rebuildDisplayStateAt(int eventIdx, const HeapEven
 				}
 				displayValues[ev->indexA] = ev->value;
 				displayTotalSize++;
-				if (ev->heapSize > 0) displayHeapSize = ev->heapSize;
+				if (ev->heapSize >= 0 && ev->heapSize <= displayTotalSize) displayHeapSize = ev->heapSize;
 			}
 		}
 		else if (ev->type == HEAP_EVENT_SWAP)
 		{
-			if (isCurrent && active)
+			if (isCurrent && active && !paused)
 			{
 				// Keep pre-swap values in displayValues so renderer tweens A -> B and B -> A!
 				activeSwapA = ev->indexA;
@@ -869,22 +993,23 @@ void HeapAnimationController::update(float dt, const HeapEventLog& log)
 		return;
 	}
 
-	float stepDur = eventStepDuration;
-	const HeapEvent* curEv = log.getEvent(currentEventIndex);
-	if (curEv != nullptr)
-	{
-		if (curEv->type == HEAP_EVENT_SWAP) stepDur = eventStepDuration * 1.45f;
-		else if (curEv->type == HEAP_EVENT_HEAPIFY_START || curEv->type == HEAP_EVENT_HEAPIFY_DONE ||
-			curEv->type == HEAP_EVENT_SIZE_CHANGE)
-			stepDur = eventStepDuration * 0.55f;
-	}
+	auto computeStepDur = [&](int idx) -> float {
+		float d = eventStepDuration;
+		const HeapEvent* ev = log.getEvent(idx);
+		if (ev != nullptr)
+		{
+			if (ev->type == HEAP_EVENT_SWAP) d = eventStepDuration * 1.45f;
+			else if (ev->type == HEAP_EVENT_HEAPIFY_START || ev->type == HEAP_EVENT_HEAPIFY_DONE ||
+				ev->type == HEAP_EVENT_SIZE_CHANGE)
+				d = eventStepDuration * 0.55f;
+		}
+		return (d > 0.001f) ? d : 0.001f;
+	};
 
 	eventTimer += dt * playbackSpeed;
-	float rawT = (stepDur > 0.001f) ? (eventTimer / stepDur) : 1.0f;
-	if (rawT > 1.0f) rawT = 1.0f;
-	swapTween01 = easeInOutCubic(rawT);
+	float stepDur = computeStepDur(currentEventIndex);
 
-	if (eventTimer >= stepDur)
+	while (active && eventTimer >= stepDur)
 	{
 		eventTimer -= stepDur;
 		if (currentEventIndex + 1 < totalEvents)
@@ -892,10 +1017,12 @@ void HeapAnimationController::update(float dt, const HeapEventLog& log)
 			currentEventIndex++;
 			swapTween01 = 0.0f;
 			rebuildDisplayStateAt(currentEventIndex, log);
+			stepDur = computeStepDur(currentEventIndex);
 		}
 		else
 		{
 			active = false;
+			eventTimer = 0.0f;
 			swapTween01 = 1.0f;
 			displayTotalSize = postTotalSize;
 			displayHeapSize = postHeapSize;
@@ -910,18 +1037,33 @@ void HeapAnimationController::update(float dt, const HeapEventLog& log)
 			activeHeapifyIndex = -1;
 			activeExtractIndex = -1;
 			activeMarkSortedIndex = -1;
+			sortCompleteActive = false;
+			return;
 		}
 	}
+
+	float rawT = eventTimer / stepDur;
+	if (rawT < 0.0f) rawT = 0.0f;
+	if (rawT > 1.0f) rawT = 1.0f;
+	swapTween01 = easeInOutCubic(rawT);
 }
 
 void HeapAnimationController::togglePause()
 {
 	paused = !paused;
+	if (!paused && totalEvents > 0 && currentEventIndex < totalEvents - 1)
+	{
+		active = true;
+	}
 }
 
 void HeapAnimationController::setPaused(bool isPaused)
 {
 	paused = isPaused;
+	if (!paused && totalEvents > 0 && currentEventIndex < totalEvents - 1)
+	{
+		active = true;
+	}
 }
 
 bool HeapAnimationController::isPaused() const
@@ -939,11 +1081,13 @@ void HeapAnimationController::stepForward(const HeapEventLog& log)
 	totalEvents = log.getCount();
 	if (totalEvents <= 0) return;
 	paused = true;
-	active = false;
 	if (currentEventIndex + 1 < totalEvents)
 	{
 		currentEventIndex++;
 	}
+	if (currentEventIndex >= totalEvents) currentEventIndex = totalEvents - 1;
+	active = (currentEventIndex < totalEvents - 1);
+	eventTimer = 0.0f;
 	swapTween01 = 1.0f;
 	rebuildDisplayStateAt(currentEventIndex, log);
 }
@@ -953,11 +1097,13 @@ void HeapAnimationController::stepBackward(const HeapEventLog& log)
 	totalEvents = log.getCount();
 	if (totalEvents <= 0) return;
 	paused = true;
-	active = false;
 	if (currentEventIndex > 0)
 	{
 		currentEventIndex--;
 	}
+	if (currentEventIndex < 0) currentEventIndex = 0;
+	active = (currentEventIndex < totalEvents - 1);
+	eventTimer = 0.0f;
 	swapTween01 = 1.0f;
 	rebuildDisplayStateAt(currentEventIndex, log);
 }
@@ -969,8 +1115,11 @@ void HeapAnimationController::setScrubberProgress(float progress01, const HeapEv
 	if (progress01 < 0.0f) progress01 = 0.0f;
 	if (progress01 > 1.0f) progress01 = 1.0f;
 	paused = true;
-	active = false;
 	currentEventIndex = static_cast<int>(progress01 * static_cast<float>(totalEvents - 1) + 0.5f);
+	if (currentEventIndex < 0) currentEventIndex = 0;
+	if (currentEventIndex >= totalEvents) currentEventIndex = totalEvents - 1;
+	active = (currentEventIndex < totalEvents - 1);
+	eventTimer = 0.0f;
 	swapTween01 = 1.0f;
 	rebuildDisplayStateAt(currentEventIndex, log);
 }
@@ -1023,6 +1172,7 @@ int HeapAnimationController::getActiveCompareB() const { return activeCompareB; 
 int HeapAnimationController::getActiveSwapA() const { return activeSwapA; }
 int HeapAnimationController::getActiveSwapB() const { return activeSwapB; }
 float HeapAnimationController::getSwapTween01() const { return swapTween01; }
+bool HeapAnimationController::isSwapAnimating() const { return active && !paused && activeSwapA >= 0 && activeSwapB >= 0 && swapTween01 < 1.0f; }
 int HeapAnimationController::getActiveHeapifyIndex() const { return activeHeapifyIndex; }
 int HeapAnimationController::getActiveExtractIndex() const { return activeExtractIndex; }
 int HeapAnimationController::getActiveMarkSortedIndex() const { return activeMarkSortedIndex; }
@@ -1037,6 +1187,10 @@ string HeapAnimationController::formatEventDescription(const HeapEvent* ev) cons
 	switch (ev->type)
 	{
 	case HEAP_EVENT_BUILD:
+		if (ev->indexA < 0)
+		{
+			return "HEAP_BUILD (n=" + to_string(ev->heapSize) + ")";
+		}
 		return "HEAP_BUILD start parent [" + to_string(ev->indexA) + "] (n=" + to_string(ev->heapSize) + ")";
 	case HEAP_EVENT_COMPARE:
 	{

@@ -4,13 +4,12 @@
 #include <cstdlib>
 #include <cmath>
 #include <string>
-using namespace std;
 
 const int MAX_LEADERBOARD_ENTRIES = 10;
 
 struct LeaderboardEntry
 {
-	string playerName;
+	std::string playerName;
 	int survivalSeconds;
 	int operationsCompleted;
 	int score;
@@ -25,7 +24,7 @@ struct LeaderboardEntry
 		seed = 0;
 	}
 
-	LeaderboardEntry(string newName, int newSeconds, int newOps, int newScore, int newSeed)
+	LeaderboardEntry(std::string newName, int newSeconds, int newOps, int newScore, int newSeed)
 	{
 		playerName = newName;
 		survivalSeconds = newSeconds;
@@ -51,6 +50,7 @@ class ScoreSystem
 public:
 	ScoreSystem();
 	void resetForLevel(int newOptimalSteps);
+	void setAlarmCapacity(int newCapacity);
 	void addSteps(int steps);
 	void applyWrongRotationPenalty();
 	void applyWrongClickPenalty();
@@ -71,7 +71,7 @@ public:
 
 	bool loadLeaderboard(const char* fileName);
 	bool saveLeaderboard(const char* fileName) const;
-	void addLeaderboardEntry(const string& playerName, int survivalSeconds, int operationsCompleted, int score, int seed);
+	void addLeaderboardEntry(const std::string& playerName, int survivalSeconds, int operationsCompleted, int score, int seed);
 	int getLeaderboardCount() const;
 	const LeaderboardEntry* getLeaderboardEntry(int index) const;
 };

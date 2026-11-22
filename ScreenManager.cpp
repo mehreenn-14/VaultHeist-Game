@@ -8,6 +8,7 @@ ScreenManager::ScreenManager()
     : m_currentScreenId(ScreenID::NONE)
     , m_targetScreenId(ScreenID::NONE)
     , m_fadePhase(FadePhase::IDLE)
+    , m_defaultFadeDuration(0.45f)
     , m_fadeDuration(0.45f)
     , m_fadeTimer(0.0f)
     , m_fadeAlpha(0.0f)
@@ -22,6 +23,9 @@ ScreenManager::ScreenManager()
 }
 
 ScreenManager::~ScreenManager() {
+    if (m_currentScreenId >= 0 && m_currentScreenId < MAX_SCREENS && m_screens[m_currentScreenId] != nullptr) {
+        m_screens[m_currentScreenId]->onExit();
+    }
     for (int i = 0; i < MAX_SCREENS; ++i) {
         if (m_screens[i] != nullptr && m_ownsScreen[i]) {
             delete m_screens[i];
@@ -42,8 +46,13 @@ void ScreenManager::registerScreen(int screenId, Screen* screen, bool takeOwners
         m_ownsScreen[screenId] = takeOwnership;
     }
     else {
-        if (m_screens[screenId] != nullptr && m_ownsScreen[screenId]) {
-            delete m_screens[screenId];
+        if (m_screens[screenId] != nullptr) {
+            if (m_currentScreenId == screenId) {
+                m_screens[screenId]->onExit();
+            }
+            if (m_ownsScreen[screenId]) {
+                delete m_screens[screenId];
+            }
         }
         m_screens[screenId] = screen;
         m_ownsScreen[screenId] = takeOwnership;
@@ -184,7 +193,7 @@ void ScreenManager::update(float dt) {
 
             int nextRequested = current->getNextScreen();
             if (nextRequested != ScreenID::NONE) {
-                if (nextRequested == m_currentScreenId || !changeScreen(nextRequested, m_fadeDuration)) {
+                if (nextRequested == m_currentScreenId || !changeScreen(nextRequested, m_defaultFadeDuration)) {
                     // Request was invalid or pointless: clear it so it doesn't repeat every frame.
                     current->resetNextScreen();
                 }
@@ -199,6 +208,9 @@ void ScreenManager::draw(sf::RenderWindow& window) {
     }
 
     if (m_fadePhase != FadePhase::IDLE || m_fadeAlpha > 0.5f) {
+        sf::View prevView = window.getView();
+        window.setView(window.getDefaultView());
+
         sf::Vector2u winSize = window.getSize();
         sf::Vector2f viewSize(static_cast<float>(winSize.x), static_cast<float>(winSize.y));
 
@@ -222,6 +234,8 @@ void ScreenManager::draw(sf::RenderWindow& window) {
             m_neonAccentLine.setFillColor(sf::Color(250, 156, 223, lineAlpha)); // #FA9CDF
             window.draw(m_neonAccentLine);
         }
+
+        window.setView(prevView);
     }
 }
 

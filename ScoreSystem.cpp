@@ -29,6 +29,15 @@ void ScoreSystem::resetForLevel(int newOptimalSteps)
 	hintUsed = false;
 }
 
+void ScoreSystem::setAlarmCapacity(int newCapacity)
+{
+	if (newCapacity < 1)
+	{
+		newCapacity = 1;
+	}
+	alarmCapacity = newCapacity;
+}
+
 void ScoreSystem::addSteps(int steps)
 {
 	if (steps > 0)
@@ -48,7 +57,6 @@ void ScoreSystem::applyWrongClickPenalty()
 {
 	alarmSteps += 1;
 	penaltyCount += 1;
-	penaltyPoints += 25;
 }
 
 void ScoreSystem::addBonus(int bonus)
@@ -131,9 +139,9 @@ int ScoreSystem::calculateStars() const
 		stars = 1;
 	}
 
-	if (hintUsed && stars > 1)
+	if (hintUsed && stars > 2)
 	{
-		stars = stars - 1;
+		stars = 2;
 	}
 
 	return stars;
@@ -177,6 +185,10 @@ bool ScoreSystem::loadLeaderboard(const char* fileName)
 		{
 			break;
 		}
+		if (entry.survivalSeconds < 0 || entry.operationsCompleted < 0 || entry.score < 0)
+		{
+			continue;
+		}
 		leaderboard[loaded] = entry;
 		loaded++;
 	}
@@ -219,7 +231,7 @@ void ScoreSystem::addLeaderboardEntry(const string& playerName, int survivalSeco
 	}
 	for (int i = 0; i < static_cast<int>(cleanName.length()); i++)
 	{
-		if (cleanName[i] == ' ' || cleanName[i] == '\t')
+		if (cleanName[i] == ' ' || cleanName[i] == '\t' || cleanName[i] == '\r' || cleanName[i] == '\n')
 		{
 			cleanName[i] = '_';
 		}

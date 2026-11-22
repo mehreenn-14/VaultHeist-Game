@@ -8,6 +8,7 @@
 #include "ResultScreen.h"
 #include "FailureScreen.h"
 #include "GameFonts.h"
+#include "GameSettings.h"
 #include <SFML/Audio.hpp>
 #include <SFML/Graphics.hpp>
 #include <iostream>
@@ -53,7 +54,6 @@ static bool loadFirst10SecondsAudio(sf::SoundBuffer& outBuffer) {
         clipped[i] = raw[i];
     }
 
-    // Subtle 25ms micro-fade at the loop seam to prevent any click on loop wrap
     sf::Uint64 fadeFrames = sampleRate / 40u; // 25ms
     sf::Uint64 totalFrames = sliceSamples / channels;
     if (fadeFrames > totalFrames / 4u) fadeFrames = totalFrames / 4u;
@@ -75,11 +75,9 @@ static bool loadFirst10SecondsAudio(sf::SoundBuffer& outBuffer) {
 }
 
 int main() {
-    // SFML 2: ContextSettings uses antialiasingLevel
     sf::ContextSettings settings;
     settings.antialiasingLevel = 8;
 
-    // SFML 2: VideoMode(width, height)
     sf::RenderWindow window(
         sf::VideoMode(GameFonts::UI_WINDOW_WIDTH, GameFonts::UI_WINDOW_HEIGHT),
         "VAULT HEIST - Tactical Data Structures",
@@ -95,16 +93,15 @@ int main() {
     GameplayScreen*    endlessScreen  = new GameplayScreen(true);
     ResultScreen*      resultScreen   = new ResultScreen();
     FailureScreen*     failureScreen  = new FailureScreen();
+    PlaceholderScreen* settingsScreen = new PlaceholderScreen("SETTINGS");
     PlaceholderScreen* notImplScreen  = new PlaceholderScreen("NOT IMPLEMENTED");
 
     campaignScreen->setGameplayScreen(gameplayScreen);
     campaignScreen->setNotImplementedScreen(notImplScreen);
-    gameplayScreen->bindScreens(campaignScreen, resultScreen);
-    endlessScreen->bindScreens(campaignScreen, resultScreen);
+    gameplayScreen->bindScreens(campaignScreen, resultScreen, settingsScreen);
+    endlessScreen->bindScreens(campaignScreen, resultScreen, settingsScreen);
     resultScreen->setGameplayScreen(gameplayScreen);
 
-    // Register screens (takes ownership and deletes them cleanly on exit).
-    // The first registered screen (STARTUP) automatically becomes the initial screen.
     screenManager.registerScreen(ScreenID::STARTUP, new StartupScreen(), true);
     screenManager.registerScreen(ScreenID::MAIN_MENU, new MainMenuScreen(), true);
     screenManager.registerScreen(ScreenID::CAMPAIGN_MAP, campaignScreen, true);
@@ -114,11 +111,8 @@ int main() {
     screenManager.registerScreen(ScreenID::SANDBOX, new SandboxScreen(), true);
     screenManager.registerScreen(ScreenID::ENDLESS, endlessScreen, true);
     screenManager.registerScreen(ScreenID::LEADERBOARD, new PlaceholderScreen("LEADERBOARD"), true);
-    screenManager.registerScreen(ScreenID::SETTINGS, new PlaceholderScreen("SETTINGS"), true);
+    screenManager.registerScreen(ScreenID::SETTINGS, settingsScreen, true);
     screenManager.registerScreen(ScreenID::NOT_IMPLEMENTED, notImplScreen, true);
-
-    // Background game audio: loops only the first 10 seconds throughout the game,
-    // pauses on the alarm screen, and resumes when exiting the alarm screen.
     sf::SoundBuffer gameAudioBuffer;
     sf::Sound gameAudio;
     bool gameAudioLoaded = loadFirst10SecondsAudio(gameAudioBuffer);
@@ -141,29 +135,30 @@ int main() {
     while (window.isOpen()) {
         float dt = clock.restart().asSeconds();
 
-        // Dragging the title bar pauses the loop; avoid one huge time step afterwards.
         if (dt > 0.1f) dt = 0.1f;
 
-        // SFML 2: window.pollEvent(event)
         sf::Event event;
         while (window.pollEvent(event)) {
             if (event.type == sf::Event::Closed) {
                 window.close();
-                continue;
+                break;
             }
 
             screenManager.handleEvent(event, window);
         }
 
-        // A screen (e.g. ESC on the startup screen) can ask the application to quit.
-        if (screenManager.isQuitRequested()) {
+        if (!window.isOpen() || screenManager.isQuitRequested()) {
             window.close();
             break;
         }
 
+        if (GameSettings::get().saveResetPending) {
+            GameSettings::get().saveResetPending = false;
+            campaignScreen->reloadSaveProgress();
+        }
+
         screenManager.update(dt);
 
-        // Stop/pause background audio on alarm screen and resume when exiting it
         int curScreenId = screenManager.getCurrentScreenId();
         bool onAlarmScreen =
             (curScreenId == ScreenID::FAILURE) ||
@@ -178,7 +173,11 @@ int main() {
         wasOnAlarmScreen = onAlarmScreen;
 
         if (gameAudioLoaded) {
-            if (onAlarmScreen) {
+            const GameSettings& gs = GameSettings::get();
+            float targetVol = gs.musicEnabled ? static_cast<float>(gs.musicVolume) : 0.0f;
+            gameAudio.setVolume(targetVol);
+
+            if (onAlarmScreen || !gs.musicEnabled || gs.musicVolume <= 0) {
                 if (gameAudio.getStatus() == sf::Sound::Playing) {
                     gameAudio.pause();
                 }

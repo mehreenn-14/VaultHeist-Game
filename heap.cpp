@@ -84,7 +84,6 @@ bool HeapEventLog::isRecording() const
 	return recording;
 }
 
-//helper functions
 
 MaxHeap::MaxHeap(int initialCapacity)
 {
@@ -182,7 +181,6 @@ bool MaxHeap::hasRightChild(int index) const
 	return (2 * index + 2) < heapSize;
 }
 
-//returns tree height in nodes/levels (empty = 0, single node/leaf = 1), matching AVL convention
 int MaxHeap::getTreeHeight() const
 {
 	if (heapSize <= 0)
@@ -247,7 +245,7 @@ bool MaxHeap::copyArrayIn(const int* arr, int n)
 	return true;
 }
 
-void MaxHeap::swapAndLog(int indexA, int indexB, int reason)
+void MaxHeap::swapAndLog(int indexA, int indexB, int reason, int activeSize)
 {
 	int prevA = data[indexA];
 	int prevB = data[indexB];
@@ -255,13 +253,11 @@ void MaxHeap::swapAndLog(int indexA, int indexB, int reason)
 	data[indexB] = prevA;
 	swapCount++;
 	stepCount++;
-	logEvent(HEAP_EVENT_SWAP, indexA, indexB, 0, prevA, prevB, heapSize, 0, 0, reason, 0);
+	int loggedSize = (activeSize >= 0) ? activeSize : heapSize;
+	logEvent(HEAP_EVENT_SWAP, indexA, indexB, 0, prevA, prevB, loggedSize, 0, 0, reason, 0);
 }
 
-//compares data[childIndex] against data[baseIndex]
-// MANUAL-AMBIGUOUS: Manual §4.3 specifies COMPARE(nodeId, key, result); for an array-based heap,
-// HEAP_EVENT_COMPARE records (indexA=baseIndex, indexB=childIndex, prevValueA, prevValueB, result).
-void MaxHeap::compareAndLog(int baseIndex, int childIndex)
+void MaxHeap::compareAndLog(int baseIndex, int childIndex, int activeSize)
 {
 	comparisonCount++;
 	int cmp = 0;
@@ -273,7 +269,8 @@ void MaxHeap::compareAndLog(int baseIndex, int childIndex)
 	{
 		cmp = -1;
 	}
-	logEvent(HEAP_EVENT_COMPARE, baseIndex, childIndex, 0, data[baseIndex], data[childIndex], heapSize, 0, 0, HEAP_SWAP_NONE, cmp);
+	int loggedSize = (activeSize >= 0) ? activeSize : heapSize;
+	logEvent(HEAP_EVENT_COMPARE, baseIndex, childIndex, 0, data[baseIndex], data[childIndex], loggedSize, 0, 0, HEAP_SWAP_NONE, cmp);
 }
 
 void MaxHeap::heapifyWithEvents(int index, int swapReason)
@@ -287,7 +284,6 @@ void MaxHeap::heapifyWithEvents(int index, int swapReason)
 void MaxHeap::bottomUpBuild()
 {
 	int startParent = (heapSize / 2) - 1;
-	// HEAP_BUILD carries startIndex and heapSize; the array snapshot is read by the GUI via getRawArray().
 	logEvent(HEAP_EVENT_BUILD, startParent, -1, heapSize, 0, 0, heapSize);
 	for (int i = startParent; i >= 0; i--)
 	{
@@ -336,7 +332,7 @@ bool MaxHeap::areSizesValid(int tSize, int hSize) const
 }
 
 //commits a temporary loaded array and sizes into this heap
-void MaxHeap::commitLoadedValues(const int* temp, int tSize, int hSize)
+void MaxHeap::commitLoadedValues(const int* temp, int tSize, int hSize, bool resetCounters)
 {
 	ensureCapacity(tSize);
 	for (int i = 0; i < tSize; i++)
@@ -345,6 +341,12 @@ void MaxHeap::commitLoadedValues(const int* temp, int tSize, int hSize)
 	}
 	totalSize = tSize;
 	heapSize = hSize;
+	if (resetCounters)
+	{
+		stepCount = 0;
+		comparisonCount = 0;
+		swapCount = 0;
+	}
 	eventLog.clear();
 }
 
@@ -520,24 +522,44 @@ bool MaxHeap::parseNextInt(const char* buffer, int& position, int& outValue) con
 		return false;
 	}
 
-	int val = 0;
+	int maximum = static_cast<int>((~0u) >> 1);
+	int minimum = -maximum - 1;
+	long long limit = neg ? (static_cast<long long>(maximum) + 1) : static_cast<long long>(maximum);
+
+	long long val = 0;
 	while (buffer[position] >= '0' && buffer[position] <= '9')
 	{
-		val = val * 10 + (buffer[position] - '0');
+		int digit = buffer[position] - '0';
+		if (val > (limit - digit) / 10)
+		{
+			return false;
+		}
+		val = val * 10 + digit;
 		position++;
 	}
-	if (neg)
+
+	if (buffer[position] != '\0' && buffer[position] != ' ' &&
+		buffer[position] != '\t' && buffer[position] != '\r' && buffer[position] != '\n')
 	{
-		outValue = -val;
+		return false;
+	}
+
+	if (neg && val == static_cast<long long>(maximum) + 1)
+	{
+		outValue = minimum;
+	}
+	else if (neg)
+	{
+		outValue = -static_cast<int>(val);
 	}
 	else
 	{
-		outValue = val;
+		outValue = static_cast<int>(val);
 	}
 	return true;
 }
 
-//4.1 - activate the vault & build max heap (5.5)
+//4.1
 
 bool MaxHeap::loadUnsortedArray(const int* arr, int n)
 {
@@ -574,7 +596,7 @@ void MaxHeap::buildMaxHeap()
 	logEvent(HEAP_EVENT_DONE, -1, -1, heapSize, 0, 0, heapSize);
 }
 
-//performs a swap and logs reason; invalid-swap penalty accounting (+1 alarm) lives in the level/GUI layer
+//performs a swap and logs reason
 bool MaxHeap::swapIndices(int indexA, int indexB, int reason)
 {
 	if (indexA < 0 || indexA >= heapSize || indexB < 0 || indexB >= heapSize || indexA == indexB)
@@ -629,9 +651,6 @@ bool MaxHeap::isValidParentChildSwap(int indexA, int indexB) const
 	{
 		sibling = left;
 	}
-
-	// MANUAL-AMBIGUOUS: Manual §3.4 (4.1) only states "valid swaps"; this enforces larger-child-only
-	// swaps to match standard Max-Heap siftDown. Invalid-swap penalties live in the GUI/level layer.
 	if (sibling < heapSize && data[sibling] > data[c])
 	{
 		return false;
@@ -640,7 +659,7 @@ bool MaxHeap::isValidParentChildSwap(int indexA, int indexB) const
 	return true;
 }
 
-//4.2 - repair security locks, sift & insert (5.5)
+//4.2
 
 void MaxHeap::siftDown(int index, int activeHeapSize, int swapReason)
 {
@@ -658,7 +677,7 @@ void MaxHeap::siftDown(int index, int activeHeapSize, int swapReason)
 		//check if the left child beats the current largest
 		if (left < activeHeapSize)
 		{
-			compareAndLog(largest, left);
+			compareAndLog(largest, left, activeHeapSize);
 			if (data[left] > data[largest])
 			{
 				largest = left;
@@ -668,7 +687,7 @@ void MaxHeap::siftDown(int index, int activeHeapSize, int swapReason)
 		//check if the right child beats the current largest
 		if (right < activeHeapSize)
 		{
-			compareAndLog(largest, right);
+			compareAndLog(largest, right, activeHeapSize);
 			if (data[right] > data[largest])
 			{
 				largest = right;
@@ -677,7 +696,7 @@ void MaxHeap::siftDown(int index, int activeHeapSize, int swapReason)
 
 		if (largest != index)
 		{
-			swapAndLog(index, largest, swapReason);
+			swapAndLog(index, largest, swapReason, activeHeapSize);
 			index = largest;
 		}
 		else
@@ -692,17 +711,18 @@ void MaxHeap::heapify(int index)
 	eventLog.clear();
 	if (index < 0 || index >= heapSize)
 	{
+		logEvent(HEAP_EVENT_DONE, -1, -1, heapSize, 0, 0, heapSize);
 		return;
 	}
 	heapifyWithEvents(index, HEAP_SWAP_SIFT_DOWN);
 	logEvent(HEAP_EVENT_DONE, -1, -1, heapSize, 0, 0, heapSize);
 }
 
-void MaxHeap::siftUp(int index)
+int MaxHeap::siftUpInternal(int index)
 {
 	if (index <= 0 || index >= heapSize)
 	{
-		return;
+		return index;
 	}
 
 	while (index > 0)
@@ -720,13 +740,31 @@ void MaxHeap::siftUp(int index)
 			break;
 		}
 	}
+	return index;
+}
+
+void MaxHeap::siftUp(int index)
+{
+	siftUpInternal(index);
+}
+
+void MaxHeap::siftUpWithEvents(int index)
+{
+	eventLog.clear();
+	if (index < 0 || index >= heapSize)
+	{
+		logEvent(HEAP_EVENT_DONE, -1, -1, heapSize, 0, 0, heapSize);
+		return;
+	}
+	logEvent(HEAP_EVENT_HEAPIFY_START, index, -1, data[index], 0, 0, heapSize);
+	int finalIdx = siftUpInternal(index);
+	logEvent(HEAP_EVENT_HEAPIFY_DONE, finalIdx, -1, data[finalIdx], 0, 0, heapSize);
+	logEvent(HEAP_EVENT_DONE, -1, -1, heapSize, 0, 0, heapSize);
 }
 
 //O(log n)
 bool MaxHeap::insert(int value)
 {
-	// MANUAL-AMBIGUOUS: Reject insert when a sorted region already exists (heapSize != totalSize),
-	// since inserting into a partially extracted heap can violate checkSortedRegion() / isValid().
 	if (heapSize != totalSize)
 	{
 		return false;
@@ -746,8 +784,8 @@ bool MaxHeap::insert(int value)
 	logEvent(HEAP_EVENT_SIZE_CHANGE, insertIdx, -1, value, 0, 0, heapSize, oldSize, heapSize);
 
 	logEvent(HEAP_EVENT_HEAPIFY_START, insertIdx, -1, value, 0, 0, heapSize);
-	siftUp(insertIdx);
-	logEvent(HEAP_EVENT_HEAPIFY_DONE, insertIdx, -1, data[insertIdx], 0, 0, heapSize);
+	int finalIdx = siftUpInternal(insertIdx);
+	logEvent(HEAP_EVENT_HEAPIFY_DONE, finalIdx, -1, data[finalIdx], 0, 0, heapSize);
 
 	logEvent(HEAP_EVENT_DONE, -1, -1, heapSize, 0, 0, heapSize);
 	return true;
@@ -787,9 +825,9 @@ int MaxHeap::findFirstViolation() const //starts from bottom of the tree
 	return -1;
 }
 
-//4.3 - extract the greatest treasure (5.5)
+//4.3 
 
-int MaxHeap::extractMax() //simple extraction
+int MaxHeap::extractMax() 
 {
 	int maxVal = 0;
 	if (!extractMax(maxVal))
@@ -810,7 +848,7 @@ bool MaxHeap::extractMax(int& max)
 
 	max = moveRootToSortedRegion();
 
-	if (heapSize > 0)
+	if (heapSize > 1)
 	{
 		heapifyWithEvents(0, HEAP_SWAP_SIFT_DOWN);
 	}
@@ -837,6 +875,19 @@ bool MaxHeap::extractMaxSwapOnly(int& max)
 	return true;
 }
 
+void MaxHeap::finalizeLastSortedAppend()
+{
+	if (heapSize == 1 && checkSortedRegion())
+	{
+		markLastElementSorted();
+		if (isSortedAscending())
+		{
+			logEvent(HEAP_EVENT_SORT_COMPLETE, 0, -1, totalSize, 0, 0, 0);
+		}
+		logEvent(HEAP_EVENT_DONE, -1, -1, heapSize, 0, 0, heapSize);
+	}
+}
+
 bool MaxHeap::canExtractMax() const
 {
 	return heapSize > 0 && isMaxHeap();
@@ -851,7 +902,7 @@ int MaxHeap::peekMax() const
 	return data[0];
 }
 
-//4.4 & 4.5 - heap sort (5.5)
+//4.4 & 4.5 - heap sort 
 
 void MaxHeap::heapSort(const int* arr, int n)
 {
@@ -874,13 +925,11 @@ void MaxHeap::heapSort(const int* arr, int n)
 }
 
 //ascending order sort
-// Contract: resets heapSize = totalSize and re-sorts the entire array, discarding any existing partial sorted region.
 void MaxHeap::heapSort()
 {
 	eventLog.clear();
 	if (totalSize <= 0)
 	{
-		// Final sorted array (empty here) is read via getRawArray()[0..totalSize-1].
 		logEvent(HEAP_EVENT_SORT_COMPLETE, 0, -1, 0, 0, 0, 0);
 		logEvent(HEAP_EVENT_DONE, -1, -1, 0, 0, 0, 0);
 		return;
@@ -906,12 +955,10 @@ void MaxHeap::heapSort()
 		markLastElementSorted();
 	}
 
-	// HEAP_SORT_COMPLETE signals completion; the final sorted array is read via getRawArray()[0..totalSize-1].
 	logEvent(HEAP_EVENT_SORT_COMPLETE, 0, -1, totalSize, 0, 0, 0);
 	logEvent(HEAP_EVENT_DONE, -1, -1, totalSize, 0, 0, 0);
 }
 
-//executes a single step of Heap Sort (either build heap or one extract + heapify)
 bool MaxHeap::heapSortStep()
 {
 	if (heapSize <= 0)
@@ -931,7 +978,7 @@ bool MaxHeap::heapSortStep()
 	//extract max
 	moveRootToSortedRegion();
 
-	if (heapSize > 0)
+	if (heapSize > 1)
 	{
 		heapifyWithEvents(0, HEAP_SWAP_SIFT_DOWN);
 	}
@@ -950,7 +997,7 @@ bool MaxHeap::heapSortStep()
 	return true;
 }
 
-//5.6 - validator
+
 bool MaxHeap::isMaxHeap() const
 {
 	if (heapSize < 0 || heapSize > totalSize || totalSize > capacity)
@@ -1022,7 +1069,7 @@ bool MaxHeap::isValid() const
 	return isMaxHeap() && checkSortedRegion();
 }
 
-//reading and writing functions (section 8 & 4.4)
+//reading and writing functions
 
 void MaxHeap::writeHeap(fstream& file) const
 {
@@ -1033,7 +1080,7 @@ void MaxHeap::writeHeap(fstream& file) const
 	}
 }
 
-bool MaxHeap::readHeap(fstream& file)
+bool MaxHeap::readHeapInternal(fstream& file, bool requireEof)
 {
 	int parsedTotal = 0;
 	int parsedHeap = 0;
@@ -1060,7 +1107,17 @@ bool MaxHeap::readHeap(fstream& file)
 		}
 	}
 
-	// Preserve prior state so an invalid loaded heap can be rolled back cleanly (matching AVLTree::finishLoad)
+	if (requireEof)
+	{
+		char extra;
+		if (file >> extra)
+		{
+			delete[] temp;
+			return false;
+		}
+	}
+
+	
 	int oldTotal = totalSize;
 	int oldHeap = heapSize;
 	int* oldData = nullptr;
@@ -1073,12 +1130,12 @@ bool MaxHeap::readHeap(fstream& file)
 		}
 	}
 
-	commitLoadedValues(temp, parsedTotal, parsedHeap);
+	commitLoadedValues(temp, parsedTotal, parsedHeap, true);
 	delete[] temp;
 
 	if (!isValid())
 	{
-		commitLoadedValues(oldData, oldTotal, oldHeap);
+		commitLoadedValues(oldData, oldTotal, oldHeap, false);
 		delete[] oldData;
 		return false;
 	}
@@ -1087,26 +1144,49 @@ bool MaxHeap::readHeap(fstream& file)
 	return true;
 }
 
+bool MaxHeap::readHeap(fstream& file)
+{
+	return readHeapInternal(file, true);
+}
+
+bool MaxHeap::readHeapStream(fstream& file)
+{
+	return readHeapInternal(file, false);
+}
+
 //writes totalSize, heapSize, and array values into a text buffer for undo snapshots
 bool MaxHeap::serializeToBuffer(char* buffer, int bufferCapacity, int& length) const
 {
+	length = 0;
 	if (buffer == nullptr || bufferCapacity <= 0)
 	{
 		return false;
 	}
-	length = 0;
-	if (!appendInt(buffer, bufferCapacity, length, totalSize)) return false;
-	if (!appendChar(buffer, bufferCapacity, length, ' ')) return false;
-	if (!appendInt(buffer, bufferCapacity, length, heapSize)) return false;
+	buffer[0] = '\0';
+	if (!appendInt(buffer, bufferCapacity, length, totalSize) ||
+		!appendChar(buffer, bufferCapacity, length, ' ') ||
+		!appendInt(buffer, bufferCapacity, length, heapSize))
+	{
+		buffer[0] = '\0';
+		length = 0;
+		return false;
+	}
 
 	for (int i = 0; i < totalSize; i++)
 	{
-		if (!appendChar(buffer, bufferCapacity, length, ' ')) return false;
-		if (!appendInt(buffer, bufferCapacity, length, data[i])) return false;
+		if (!appendChar(buffer, bufferCapacity, length, ' ') ||
+			!appendInt(buffer, bufferCapacity, length, data[i]))
+		{
+			buffer[0] = '\0';
+			length = 0;
+			return false;
+		}
 	}
 
 	if (length >= bufferCapacity)
 	{
+		buffer[0] = '\0';
+		length = 0;
 		return false;
 	}
 	buffer[length] = '\0';
@@ -1145,14 +1225,43 @@ bool MaxHeap::restoreFromBuffer(const char* buffer)
 		}
 	}
 
-	commitLoadedValues(temp, parsedTotal, parsedHeap);
+	while (buffer[pos] == ' ' || buffer[pos] == '\t' ||
+		buffer[pos] == '\r' || buffer[pos] == '\n')
+	{
+		pos++;
+	}
+	if (buffer[pos] != '\0')
+	{
+		delete[] temp;
+		return false;
+	}
+
+	int oldTotal = totalSize;
+	int oldHeap = heapSize;
+	int* oldData = nullptr;
+	if (oldTotal > 0)
+	{
+		oldData = new int[oldTotal];
+		for (int i = 0; i < oldTotal; i++)
+		{
+			oldData[i] = data[i];
+		}
+	}
+
+	commitLoadedValues(temp, parsedTotal, parsedHeap, true);
 	delete[] temp;
+
+	if (!checkSortedRegion())
+	{
+		commitLoadedValues(oldData, oldTotal, oldHeap, false);
+		delete[] oldData;
+		return false;
+	}
+
+	delete[] oldData;
 	return true;
 }
 
-//reverses a single heap event (swap, size change, or insert) for secondary inverse-event undo.
-// Contract: snapshot-based undo (serializeToBuffer / restoreFromBuffer) is the primary undo path
-// per manual §4.4; inverse events MUST be applied strictly in reverse event order.
 bool MaxHeap::applyInverseEvent(const HeapEvent& event)
 {
 	if (event.type == HEAP_EVENT_SWAP)
