@@ -495,7 +495,7 @@ void testManualRotationsAndSearch()
 	check(manualTree->balanceFactor(manualTree->getRoot()) == 2, "Root 30 has BF = +2");
 
 	// LR manual repair: first rotateLeft on child (id 2, key 10), then rotateRight on root (id 1, key 30)
-	AVLNode* leftChild = manualTree->getRoot()->left;
+	AVLNode* leftChild = manualTree->getRoot()->leftAVL();
 	check(manualTree->rotateAtNode(leftChild->id, true), "Step 1 of LR: rotateLeft at node 10");
 	check(!manualTree->isBalanced(), "Still unbalanced until second rotation");
 	check(manualTree->rotateAtNode(manualTree->getRoot()->id, false), "Step 2 of LR: rotateRight at node 30");
@@ -536,13 +536,13 @@ void testPhase3LevelLogicAndScoring()
 	check(score.calculateScore() == 1000 - 100 - 50, "Wrong rotation deducts 50 points plus alarm step cost");
 
 	LevelManager* mgr = new LevelManager();
-	check(CAMPAIGN_COUNT == 14, "CAMPAIGN table has 14 nodes (Act 1-2 placeholders, 7 Act 3, 5 Act 4)");
-	check(CAMPAIGN[0].act == ACT_1 && !CAMPAIGN[0].implemented, "Act 1 is unimplemented");
-	check(CAMPAIGN[1].act == ACT_2 && !CAMPAIGN[1].implemented, "Act 2 is unimplemented");
-	check(CAMPAIGN[2].levelId == 10 && CAMPAIGN[2].implemented, "Act 3 starts with 3.1 (id 10)");
-	check(CAMPAIGN[8].levelId == 99 && CAMPAIGN[8].implemented, "Act 3 ends with Endless (id 99)");
-	check(CAMPAIGN[9].act == ACT_4 && CAMPAIGN[9].implemented, "Act 4 is implemented");
-	check(mgr->getLevelCount() == 12, "levels_act3.json + levels_act4.json loaded all 12 levels (7 Act 3 + 5 Act 4)");
+	check(CAMPAIGN_COUNT == 22, "CAMPAIGN table has 22 nodes (5 Act 1, 5 Act 2, 7 Act 3, 5 Act 4)");
+	check(CAMPAIGN[0].act == ACT_1 && CAMPAIGN[0].implemented, "Act 1 is implemented");
+	check(CAMPAIGN[5].act == ACT_2 && CAMPAIGN[5].implemented, "Act 2 is implemented");
+	check(CAMPAIGN[10].levelId == 10 && CAMPAIGN[10].implemented, "Act 3 starts with 3.1 (id 10)");
+	check(CAMPAIGN[16].levelId == 99 && CAMPAIGN[16].implemented, "Act 3 ends with Endless (id 99)");
+	check(CAMPAIGN[17].act == ACT_4 && CAMPAIGN[17].implemented, "Act 4 is implemented");
+	check(mgr->getLevelCount() == 22, "All 4 acts loaded all 22 levels (5 Act 1 + 5 Act 2 + 7 Act 3 + 5 Act 4)");
 
 	// Test frozen campaign progression via getNextLevelId(): 3.1 -> 3.2 -> 3.3 -> 3.4 -> 3.4B -> 3.5 -> ENDLESS -> -1
 	mgr->startLevelById(10); check(mgr->getNextLevelId() == 11, "getNextLevelId(3.1) == 3.2 (11)");
@@ -668,6 +668,58 @@ void testPhase3LevelLogicAndScoring()
 	delete mgr;
 }
 
+void testInheritanceAndParentPointers()
+{
+	cout << "--- Testing AVLTree : BST Polymorphism & Parent-Pointer Consistency ---" << endl;
+
+	// 1. Polymorphic dispatch via BST* base pointer
+	BST* poly = new AVLTree();
+	for (int k = 1; k <= 15; k++)
+	{
+		check(poly->insert(k), "BST* -> AVLTree::insert succeeds");
+	}
+	// Sorted insertion of 15 keys in AVL must have height <= 5 (plain BST would be 15)
+	check(poly->getHeight() <= 5, "BST* -> AVLTree stays O(log n) height on sorted input");
+
+	TreeNode* rootNode = poly->getRoot();
+	check(rootNode != nullptr && rootNode->parent == nullptr, "AVL root via TreeNode* has null parent");
+	check(TreeNode::countnodes(rootNode) == 15, "Base TreeNode::countnodes works directly on AVLNode links");
+
+	// Base TreeNode traversal directly on AVLTree root proves left/right are genuinely inherited
+	Nodearray inIds;
+	TreeNode::inorder_recursive(rootNode, inIds);
+	check(inIds.getsize() == 15, "Base TreeNode::inorder_recursive traverses all 15 AVL nodes");
+
+	TreeNode* found = poly->search(11);
+	check(found != nullptr && found->key == 11, "BST* -> AVLTree::search finds key 11");
+	TreeNode* minNode = poly->findMin();
+	check(minNode != nullptr && minNode->key == 1, "BST* -> AVLTree::findMin returns 1");
+
+	// Polymorphic remove & snapshot round-trip
+	check(poly->remove(8), "BST* -> AVLTree::remove(8) succeeds");
+	char buf[2048];
+	int len = 0;
+	check(poly->serializeToBuffer(buf, 2048, len), "BST* -> AVLTree::serializeToBuffer succeeds");
+	check(poly->remove(4), "BST* -> AVLTree::remove(4) succeeds");
+	check(poly->restoreFromBuffer(buf), "BST* -> AVLTree::restoreFromBuffer restores snapshot");
+	check(poly->search(4) != nullptr && poly->search(8) == nullptr, "Snapshot restored exact keys via BST*");
+
+	AVLTree* asAvl = static_cast<AVLTree*>(poly);
+	check(asAvl->isValid() && asAvl->isBalanced() && asAvl->validateSizes(),
+		"AVLTree valid (including parent pointers) after polymorphic ops");
+
+	// 2. Validator rejects corrupted parent pointer (§5.6)
+	AVLNode* lc = asAvl->getRoot()->leftAVL();
+	TreeNode* origParent = lc->parent;
+	lc->parent = nullptr;
+	check(!asAvl->isValid(), "Validator rejects corrupted child->parent pointer");
+	lc->parent = origParent;
+	check(asAvl->isValid(), "Validator passes once parent pointer restored");
+
+	// 3. Virtual destructor via BST* deletes cleanly with zero double-free
+	delete poly;
+}
+
 int main()
 {
 	cout << "====================================================" << endl;
@@ -682,6 +734,7 @@ int main()
 	testSaveLoadAndSnapshotUndo();
 	testManualRotationsAndSearch();
 	testPhase3LevelLogicAndScoring();
+	testInheritanceAndParentPointers();
 
 	cout << "====================================================" << endl;
 	cout << "  Checks run: " << totalChecks

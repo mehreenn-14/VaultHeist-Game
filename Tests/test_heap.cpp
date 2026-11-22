@@ -1,6 +1,5 @@
 #include <iostream>
 #include <cstdlib>
-#include <cstring>
 #include "heap.h"
 #include "SaveManager.h"
 #include "LevelManager.h"
@@ -141,19 +140,24 @@ static void testHeapSortAllCases()
 
 	// Duplicates
 	int d[10] = { 5, 1, 5, 3, 5, 1, 9, 9, 3, 5 };
-	int dRef[10]; memcpy(dRef, d, sizeof(d)); referenceSort(dRef, 10);
+	int dRef[10];
+	for (int i = 0; i < 10; i++) dRef[i] = d[i];
+	referenceSort(dRef, 10);
 	h.heapSort(d, 10);
 	check(h.getHeapSize() == 0 && h.isSortedAscending() && arraysEqual(h.getRawArray(), dRef, 10), "HeapSort duplicates");
 
 	// Negatives
 	int neg[8] = { -10, -50, 0, 25, -1, -50, 100, -3 };
-	int negRef[8]; memcpy(negRef, neg, sizeof(neg)); referenceSort(negRef, 8);
+	int negRef[8];
+	for (int i = 0; i < 8; i++) negRef[i] = neg[i];
+	referenceSort(negRef, 8);
 	h.heapSort(neg, 8);
 	check(h.isSortedAscending() && arraysEqual(h.getRawArray(), negRef, 8), "HeapSort negatives");
 
 	// Already sorted
 	int sorted[12] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
-	int sRef[12]; memcpy(sRef, sorted, sizeof(sorted));
+	int sRef[12];
+	for (int i = 0; i < 12; i++) sRef[i] = sorted[i];
 	h.heapSort(sorted, 12);
 	check(h.isSortedAscending() && arraysEqual(h.getRawArray(), sRef, 12), "HeapSort already sorted");
 
