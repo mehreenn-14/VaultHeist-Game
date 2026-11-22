@@ -22,7 +22,7 @@ AnimationController::AnimationController()
 	currentEventIndex = 0;
 	totalEvents = 0;
 	eventTimer = 0.0f;
-	eventStepDuration = 0.085f;
+	eventStepDuration = 0.50f;
 	playbackSpeed = 1.0f;
 	tweenProgress = 1.0f;
 	paused = false;
