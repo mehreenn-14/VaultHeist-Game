@@ -1673,7 +1673,7 @@ void SandboxScreen::draw(sf::RenderWindow& window) {
         }
         GameFonts::drawGartuxText(window, displayBanner,
             bannerX, m_topBarH * 0.5f,
-            GameFonts::scaleFont(11u),
+            GameFonts::scaleFont(15u),
             m_duplicateRejected ? sf::Color(255, 105, 105) : sf::Color(255, 225, 115),
             sf::Text::Regular, m_font, false, true);
     }
