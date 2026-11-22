@@ -21,9 +21,42 @@ HeapEvent::HeapEvent()
 
 HeapEventLog::HeapEventLog()
 {
+	events = new HeapEvent[HEAP_EVENT_LOG_CAPACITY];
 	count = 0;
 	droppedCount = 0;
 	recording = true;
+}
+
+HeapEventLog::~HeapEventLog()
+{
+	delete[] events;
+}
+
+HeapEventLog::HeapEventLog(const HeapEventLog& other)
+{
+	events = new HeapEvent[HEAP_EVENT_LOG_CAPACITY];
+	count = other.count;
+	droppedCount = other.droppedCount;
+	recording = other.recording;
+	for (int i = 0; i < count; i++)
+	{
+		events[i] = other.events[i];
+	}
+}
+
+HeapEventLog& HeapEventLog::operator=(const HeapEventLog& other)
+{
+	if (this != &other)
+	{
+		count = other.count;
+		droppedCount = other.droppedCount;
+		recording = other.recording;
+		for (int i = 0; i < count; i++)
+		{
+			events[i] = other.events[i];
+		}
+	}
+	return *this;
 }
 
 void HeapEventLog::clear()

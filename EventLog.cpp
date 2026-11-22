@@ -19,9 +19,42 @@ AVLTreeEvent::AVLTreeEvent()
 
 EventLog::EventLog()
 {
+	events = new AVLTreeEvent[EVENT_LOG_CAPACITY];
 	count = 0;
 	droppedCount = 0;
 	recording = true;
+}
+
+EventLog::~EventLog()
+{
+	delete[] events;
+}
+
+EventLog::EventLog(const EventLog& other)
+{
+	events = new AVLTreeEvent[EVENT_LOG_CAPACITY];
+	count = other.count;
+	droppedCount = other.droppedCount;
+	recording = other.recording;
+	for (int i = 0; i < count; i++)
+	{
+		events[i] = other.events[i];
+	}
+}
+
+EventLog& EventLog::operator=(const EventLog& other)
+{
+	if (this != &other)
+	{
+		count = other.count;
+		droppedCount = other.droppedCount;
+		recording = other.recording;
+		for (int i = 0; i < count; i++)
+		{
+			events[i] = other.events[i];
+		}
+	}
+	return *this;
 }
 
 void EventLog::clear()

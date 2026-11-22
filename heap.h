@@ -44,6 +44,9 @@ class HeapEventLog
 {
 public:
 	HeapEventLog();
+	~HeapEventLog();
+	HeapEventLog(const HeapEventLog& other);
+	HeapEventLog& operator=(const HeapEventLog& other);
 	void clear();
 	bool add(const HeapEvent& event);
 	const HeapEvent* getEvent(int index) const;
@@ -53,7 +56,7 @@ public:
 	bool isRecording() const;
 
 private:
-	HeapEvent events[HEAP_EVENT_LOG_CAPACITY];
+	HeapEvent* events;
 	int count;
 	int droppedCount;
 	bool recording;

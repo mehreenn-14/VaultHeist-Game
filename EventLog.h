@@ -47,6 +47,9 @@ class EventLog
 {
 public:
 	EventLog();
+	~EventLog();
+	EventLog(const EventLog& other);
+	EventLog& operator=(const EventLog& other);
 	void clear();
 	bool add(const AVLTreeEvent& event);
 	const AVLTreeEvent* getEvent(int index) const;
@@ -57,7 +60,7 @@ public:
 	std::string eventTypeName(int type) const;
 
 private:
-	AVLTreeEvent events[EVENT_LOG_CAPACITY];
+	AVLTreeEvent* events;
 	int count;
 	int droppedCount;
 	bool recording;
