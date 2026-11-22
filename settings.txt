@@ -1,0 +1,7 @@
+musicVolume 65
+musicEnabled 1
+sfxEnabled 1
+defaultAnimSpeed 0.5
+colorblindBadges 0
+showTooltips 1
+unlockAllLevels 0
