@@ -2,7 +2,6 @@
 #include <SFML/Graphics.hpp>
 #include <cmath>
 #include <string>
-#include <vector>
 #include "LayoutEngine.h"
 #include "AnimationController.h"
 #include "LevelManager.h"
@@ -29,6 +28,18 @@ const int PANEL_ACT_HEAPIFY      = 15;
 const int PANEL_ACT_HEAP_EXTRACT = 16;
 const int PANEL_ACT_HEAP_SORT    = 17;
 const int PANEL_ACT_REPLAY       = 18;
+const int PANEL_ACT_ACT1_AUTO    = 30;
+const int PANEL_ACT_ACT1_PREVIEW = 31;
+const int PANEL_ACT_BUILD_PRE_IN = 32;
+const int PANEL_ACT_BUILD_POST_IN = 33;
+const int PANEL_ACT_REPORT_DIAM  = 34;
+const int PANEL_ACT_AUTO_MIRROR  = 35;
+const int PANEL_ACT_ACT2_AUTO    = 40;
+const int PANEL_ACT_REJECT_DUP   = 41;
+const int PANEL_ACT_DEL_LEAF     = 42;
+const int PANEL_ACT_DEL_ONE      = 43;
+const int PANEL_ACT_DEL_TWO      = 44;
+const int PANEL_ACT_RUN_RANGE    = 45;
 
 struct PanelButtonRect
 {
@@ -141,13 +152,16 @@ public:
 		int hoveredNodeId,
 		bool isDraggingNode,
 		int draggedNodeId,
-		sf::Vector2f dragWorldPos);
+		sf::Vector2f dragWorldPos,
+		bool showAvlBadges = true,
+		bool showHintHighlight = false);
 
 	void drawHoverTooltip(sf::RenderWindow& window,
 		const sf::Font& font,
 		const NodeVisualLayout* hoveredNode,
 		sf::Vector2f screenMousePos,
-		sf::Vector2f windowSize);
+		sf::Vector2f windowSize,
+		bool showAvlBadges = true);
 
 	void drawHeap(sf::RenderWindow& window,
 		const sf::Font& font,
@@ -164,13 +178,15 @@ public:
 		sf::Vector2f screenMousePos,
 		sf::Vector2f windowSize);
 
-	std::vector<PanelButtonRect> computePanelButtons(const LevelManager& levelMgr,
+	void computePanelButtons(const LevelManager& levelMgr,
 		const sf::Font& font,
 		int selectedNodeId,
 		float panelX,
 		float panelY,
 		float panelW,
-		float panelH) const;
+		float panelH,
+		PanelButtonRect outButtons[MAX_PANEL_BUTTONS],
+		int& outCount) const;
 
 	void drawOperationPanel(sf::RenderWindow& window,
 		const sf::Font& font,
@@ -181,7 +197,8 @@ public:
 		float panelX,
 		float panelY,
 		float panelW,
-		float panelH);
+		float panelH,
+		bool showHintInfo = false);
 
 	void drawNotImplemented(sf::RenderWindow& window,
 		const sf::Font& font,

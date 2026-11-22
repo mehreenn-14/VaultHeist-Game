@@ -68,7 +68,7 @@ void LayoutEngine::assignInorderPositions(AVLTree& tree, AVLNode* node, int pare
 		return;
 	}
 
-	assignInorderPositions(tree, node->left, node->id, depth + 1,
+	assignInorderPositions(tree, node->leftAVL(), node->id, depth + 1,
 		inorderCounter, horizontalSpacing, topY, verticalSpacing, radius);
 
 	if (nodeCount < MAX_LAYOUT_NODES)
@@ -92,7 +92,94 @@ void LayoutEngine::assignInorderPositions(AVLTree& tree, AVLNode* node, int pare
 		inorderCounter++;
 	}
 
-	assignInorderPositions(tree, node->right, node->id, depth + 1,
+	assignInorderPositions(tree, node->rightAVL(), node->id, depth + 1,
+		inorderCounter, horizontalSpacing, topY, verticalSpacing, radius);
+}
+
+void LayoutEngine::computeLayout(TreeNode* root, float centerX, float topY, float horizontalSpacing, float verticalSpacing)
+{
+	nodeCount = 0;
+	if (root == nullptr)
+	{
+		minX = centerX - 100.0f;
+		maxX = centerX + 100.0f;
+		minY = topY;
+		maxY = topY + 100.0f;
+		return;
+	}
+
+	int totalNodes = TreeNode::countnodes(root);
+	float radius = 29.0f;
+	if (totalNodes > 60)
+	{
+		radius = 18.0f;
+		horizontalSpacing = 40.0f;
+		verticalSpacing = 74.0f;
+	}
+	else if (totalNodes > 25)
+	{
+		radius = 23.0f;
+		horizontalSpacing = 52.0f;
+		verticalSpacing = 88.0f;
+	}
+
+	int inorderCounter = 0;
+	assignInorderPositionsTreeNode(root, 0, 0, inorderCounter, horizontalSpacing, topY, verticalSpacing, radius);
+
+	float spanWidth = static_cast<float>(inorderCounter > 1 ? inorderCounter - 1 : 0) * horizontalSpacing;
+	float shiftX = centerX - spanWidth * 0.5f;
+
+	minX = 999999.0f;
+	maxX = -999999.0f;
+	minY = 999999.0f;
+	maxY = -999999.0f;
+
+	for (int i = 0; i < nodeCount; i++)
+	{
+		nodes[i].x += shiftX;
+		if (nodes[i].x - nodes[i].radius < minX) minX = nodes[i].x - nodes[i].radius;
+		if (nodes[i].x + nodes[i].radius > maxX) maxX = nodes[i].x + nodes[i].radius;
+		if (nodes[i].y - nodes[i].radius < minY) minY = nodes[i].y - nodes[i].radius;
+		if (nodes[i].y + nodes[i].radius > maxY) maxY = nodes[i].y + nodes[i].radius;
+	}
+}
+
+void LayoutEngine::assignInorderPositionsTreeNode(TreeNode* node, int parentId, int depth,
+	int& inorderCounter, float horizontalSpacing, float topY, float verticalSpacing, float radius)
+{
+	if (node == nullptr || nodeCount >= MAX_LAYOUT_NODES)
+	{
+		return;
+	}
+
+	assignInorderPositionsTreeNode(node->left, node->id, depth + 1,
+		inorderCounter, horizontalSpacing, topY, verticalSpacing, radius);
+
+	if (nodeCount < MAX_LAYOUT_NODES)
+	{
+		int lh = TreeNode::height(node->left);
+		int rh = TreeNode::height(node->right);
+
+		NodeVisualLayout item;
+		item.id = node->id;
+		item.key = node->key;
+		item.parentId = parentId;
+		item.leftId = node->left != nullptr ? node->left->id : 0;
+		item.rightId = node->right != nullptr ? node->right->id : 0;
+		item.height = (lh > rh ? lh : rh) + 1;
+		item.size = TreeNode::countnodes(node);
+		item.balanceFactor = lh - rh;
+		item.depth = depth;
+		item.x = static_cast<float>(inorderCounter) * horizontalSpacing;
+		item.y = topY + static_cast<float>(depth) * verticalSpacing;
+		item.radius = radius;
+
+		nodes[nodeCount] = item;
+		nodeCount++;
+		inorderCounter++;
+	}
+
+	assignInorderPositionsTreeNode(node->right, node->id, depth + 1,
 		inorderCounter, horizontalSpacing, topY, verticalSpacing, radius);
 }
 

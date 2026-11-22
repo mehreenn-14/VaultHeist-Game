@@ -106,7 +106,8 @@ string EventLog::eventTypeName(int type) const
 		return "BALANCE_ALERT";
 	case EVENT_DONE:
 		return "DONE";
-	// removed: subtree highlight not implemented
+	case EVENT_HIGHLIGHT_SUBTREE:
+		return "HIGHLIGHT_SUBTREE";
 	case EVENT_DUPLICATE:
 		return "DUPLICATE";
 	default:

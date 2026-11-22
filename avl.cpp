@@ -4,26 +4,21 @@ using namespace std;
 
 //helper functions
 
-AVLTree::AVLTree()
+AVLTree::AVLTree() : BST()
 {
-	root = nullptr;
-	nextId = 1;
 	lastRotation = NONE;
 	rotationCount = 0;
-	stepCount = 0;
-	comparisonCount = 0;
-	insertedFlag = false;
-	removedFlag = false;
 }
 
 AVLTree::~AVLTree()
 {
-	destroyTree(root);
+	destroyTree(getRoot());
+	root = nullptr;
 }
 
 void AVLTree::clear()
 {
-	destroyTree(root);
+	destroyTree(getRoot());
 	root = nullptr;
 	nextId = 1;
 	lastRotation = NONE;
@@ -39,19 +34,19 @@ void AVLTree::destroyTree(AVLNode* node)
 {
 	if (node == nullptr)
 		return;
-	destroyTree(node->left);
-	destroyTree(node->right);
+	destroyTree(node->leftAVL());
+	destroyTree(node->rightAVL());
 	delete node;
-}
-
-int AVLTree::getNextId()
-{
-	return nextId++;
 }
 
 AVLNode* AVLTree::getRoot() const
 {
-	return root;
+	return static_cast<AVLNode*>(root);
+}
+
+int AVLTree::getHeight() const
+{
+	return getHeight(getRoot());
 }
 
 int AVLTree::getHeight(const AVLNode* node) const
@@ -88,8 +83,8 @@ void AVLTree::updateNode(AVLNode* node)
 {
 	int oldHeight = node->height;
 	int oldSize = node->size;
-	node->height = 1 + maxOf(getHeight(node->left), getHeight(node->right));
-	node->size = 1 + getSize(node->left) + getSize(node->right);
+	node->height = 1 + maxOf(getHeight(node->leftAVL()), getHeight(node->rightAVL()));
+	node->size = 1 + getSize(node->leftAVL()) + getSize(node->rightAVL());
 	if (oldHeight != node->height)
 		logEvent(EVENT_UPDATE_HEIGHT, node->id, 0, 0, EVENT_SIDE_ROOT, 0, 0, oldHeight, node->height);
 	if (oldSize != node->size)
@@ -123,62 +118,6 @@ string AVLTree::rotationName(int code) const
 	}
 }
 
-int AVLTree::getStepCount() const
-{
-	return stepCount;
-}
-
-int AVLTree::getComparisonCount() const
-{
-	return comparisonCount;
-}
-
-void AVLTree::resetStepCount()
-{
-	stepCount = 0;
-	comparisonCount = 0;
-}
-
-void AVLTree::setEventRecording(bool enabled)
-{
-	eventLog.setRecording(enabled);
-}
-
-EventLog& AVLTree::getEventLog()
-{
-	return eventLog;
-}
-
-void AVLTree::recordVisit(int nodeId)
-{
-	stepCount++;
-	logEvent(EVENT_VISIT, nodeId);
-}
-
-void AVLTree::recordCompare(int nodeId, int key, int result)
-{
-	comparisonCount++;
-	logEvent(EVENT_COMPARE, nodeId, 0, 0, EVENT_SIDE_ROOT, key, result);
-}
-
-void AVLTree::logEvent(int type, int nodeId, int otherNodeId, int parentId,
-	int side, int key, int result, int oldValue, int newValue, int rotation, int mode)
-{
-	AVLTreeEvent event;
-	event.type = type;
-	event.nodeId = nodeId;
-	event.otherNodeId = otherNodeId;
-	event.parentId = parentId;
-	event.side = side;
-	event.key = key;
-	event.result = result;
-	event.oldValue = oldValue;
-	event.newValue = newValue;
-	event.rotation = rotation;
-	event.mode = mode;
-	eventLog.add(event);
-}
-
 AVLNode* AVLTree::walkMin(AVLNode* node)
 {
 	if (node == nullptr)
@@ -190,7 +129,7 @@ AVLNode* AVLTree::walkMin(AVLNode* node)
 		recordVisit(node->id);
 		if (node->left == nullptr)
 			break;
-		node = node->left;
+		node = node->leftAVL();
 	}
 	return node;
 }
@@ -202,7 +141,9 @@ AVLNode* AVLTree::unlinkMin(AVLNode* node, int parentId, int side)
 
 	if (node->left == nullptr)
 	{
-		AVLNode* rightChild = node->right;
+		AVLNode* rightChild = node->rightAVL();
+		if (rightChild != nullptr)
+			rightChild->parent = node->parent;
 		removedFlag = true;
 		logEvent(EVENT_UNLINK, node->id, getNodeId(rightChild),
 			parentId, side, node->key);
@@ -210,7 +151,9 @@ AVLNode* AVLTree::unlinkMin(AVLNode* node, int parentId, int side)
 		return rightChild;
 	}
 
-	node->left = unlinkMin(node->left, node->id, EVENT_SIDE_LEFT);
+	node->left = unlinkMin(node->leftAVL(), node->id, EVENT_SIDE_LEFT);
+	if (node->left != nullptr)
+		node->left->parent = node;
 	return rebalance(node);
 }
 
@@ -230,12 +173,16 @@ AVLNode* AVLTree::insertHelper(AVLNode* node, int key, int parentId, int side, b
 	if (key < node->key)
 	{
 		recordCompare(node->id, key, -1);
-		node->left = insertHelper(node->left, key, node->id, EVENT_SIDE_LEFT, autoBalance);
+		node->left = insertHelper(node->leftAVL(), key, node->id, EVENT_SIDE_LEFT, autoBalance);
+		if (node->left != nullptr)
+			node->left->parent = node;
 	}
 	else if (key > node->key)
 	{
 		recordCompare(node->id, key, 1);
-		node->right = insertHelper(node->right, key, node->id, EVENT_SIDE_RIGHT, autoBalance);
+		node->right = insertHelper(node->rightAVL(), key, node->id, EVENT_SIDE_RIGHT, autoBalance);
+		if (node->right != nullptr)
+			node->right->parent = node;
 	}
 	else
 	{
@@ -259,9 +206,11 @@ bool AVLTree::insertKey(int key, bool autoBalance)
 	eventLog.clear();
 	lastRotation = NONE;
 	insertedFlag = false;
-	root = insertHelper(root, key, 0, EVENT_SIDE_ROOT, autoBalance);
-	logEvent(EVENT_DONE, getNodeId(root), 0, 0, EVENT_SIDE_ROOT,
-		key, 0, 0, getSize(root));
+	root = insertHelper(getRoot(), key, 0, EVENT_SIDE_ROOT, autoBalance);
+	if (root != nullptr)
+		root->parent = nullptr;
+	logEvent(EVENT_DONE, getNodeId(getRoot()), 0, 0, EVENT_SIDE_ROOT,
+		key, 0, 0, getSize(getRoot()));
 	return insertedFlag;
 }
 
@@ -280,21 +229,27 @@ AVLNode* AVLTree::deleteHelper(AVLNode* node, int key, int parentId, int side)
 	if (key < node->key)
 	{
 		recordCompare(node->id, key, -1);
-		node->left = deleteHelper(node->left, key, node->id, EVENT_SIDE_LEFT);
+		node->left = deleteHelper(node->leftAVL(), key, node->id, EVENT_SIDE_LEFT);
+		if (node->left != nullptr)
+			node->left->parent = node;
 	}
 	else if (key > node->key)
 	{
 		recordCompare(node->id, key, 1);
-		node->right = deleteHelper(node->right, key, node->id, EVENT_SIDE_RIGHT);
+		node->right = deleteHelper(node->rightAVL(), key, node->id, EVENT_SIDE_RIGHT);
+		if (node->right != nullptr)
+			node->right->parent = node;
 	}
 	else
 	{
 		recordCompare(node->id, key, 0);
 		if (node->left == nullptr || node->right == nullptr)
 		{
-			AVLNode* child = node->left;
+			AVLNode* child = node->leftAVL();
 			if (child == nullptr)
-				child = node->right;
+				child = node->rightAVL();
+			if (child != nullptr)
+				child->parent = node->parent;
 			removedFlag = true;
 			logEvent(EVENT_UNLINK, node->id, getNodeId(child),
 				parentId, side, node->key);
@@ -303,11 +258,13 @@ AVLNode* AVLTree::deleteHelper(AVLNode* node, int key, int parentId, int side)
 		}
 
 		//two-child case:
-		AVLNode* successor = walkMin(node->right);
+		AVLNode* successor = walkMin(node->rightAVL());
 		logEvent(EVENT_SWAP_VALUE, node->id, successor->id, 0, EVENT_SIDE_ROOT,
 			node->key, 0, node->key, successor->key);
 		node->key = successor->key;
-		node->right = unlinkMin(node->right, node->id, EVENT_SIDE_RIGHT);
+		node->right = unlinkMin(node->rightAVL(), node->id, EVENT_SIDE_RIGHT);
+		if (node->right != nullptr)
+			node->right->parent = node;
 	}
 
 	return rebalance(node);
@@ -321,31 +278,31 @@ AVLNode* AVLTree::deleteNode(AVLNode* node, int key)
 int AVLTree::countRank(int key, bool includeEqual)
 {
 	int result = 0;
-	AVLNode* node = root;
+	AVLNode* node = getRoot();
 	while (node != nullptr)
 	{
 		recordVisit(node->id);
 		if (key < node->key)
 		{
 			recordCompare(node->id, key, -1);
-			node = node->left;
+			node = node->leftAVL();
 		}
 		else if (key > node->key)
 		{
 			recordCompare(node->id, key, 1);
 		
-			result += getSize(node->left) + 1;
-			node = node->right;
+			result += getSize(node->leftAVL()) + 1;
+			node = node->rightAVL();
 		}
 		else
 		{
 			recordCompare(node->id, key, 0);
 			if (includeEqual)
 			{
-				result += getSize(node->left) + 1;
+				result += getSize(node->leftAVL()) + 1;
 				return result;
 			}
-			node = node->left;
+			node = node->leftAVL();
 		}
 	}
 	return result;
@@ -357,10 +314,10 @@ AVLNode* AVLTree::findById(AVLNode* node, int targetId)
 		return nullptr;
 	if (node->id == targetId)
 		return node;
-	AVLNode* foundLeft = findById(node->left, targetId);
+	AVLNode* foundLeft = findById(node->leftAVL(), targetId);
 	if (foundLeft != nullptr)
 		return foundLeft;
-	return findById(node->right, targetId);
+	return findById(node->rightAVL(), targetId);
 }
 
 AVLNode* AVLTree::rotateNode(AVLNode* node, int pivotId, bool leftRotation, bool& rotated)
@@ -391,9 +348,15 @@ AVLNode* AVLTree::rotateNode(AVLNode* node, int pivotId, bool leftRotation, bool
 		return node;
 	}
 
-	node->left = rotateNode(node->left, pivotId, leftRotation, rotated);
+	node->left = rotateNode(node->leftAVL(), pivotId, leftRotation, rotated);
+	if (node->left != nullptr)
+		node->left->parent = node;
 	if (!rotated)
-		node->right = rotateNode(node->right, pivotId, leftRotation, rotated);
+	{
+		node->right = rotateNode(node->rightAVL(), pivotId, leftRotation, rotated);
+		if (node->right != nullptr)
+			node->right->parent = node;
+	}
 
 	if (rotated)
 		updateNode(node);
@@ -407,7 +370,7 @@ bool AVLTree::isBalancedNode(AVLNode* node)
 	int balance = balanceFactor(node);
 	if (balance < -1 || balance > 1)
 		return false;
-	return isBalancedNode(node->left) && isBalancedNode(node->right);
+	return isBalancedNode(node->leftAVL()) && isBalancedNode(node->rightAVL());
 }
 
 bool AVLTree::checkNode(AVLNode* node, AVLNode* low, AVLNode* high)
@@ -418,14 +381,18 @@ bool AVLTree::checkNode(AVLNode* node, AVLNode* low, AVLNode* high)
 		return false;
 	if (high != nullptr && node->key >= high->key)
 		return false;
-	if (!checkNode(node->left, low, node))
+	if (node->left != nullptr && node->left->parent != node)
 		return false;
-	if (!checkNode(node->right, node, high))
+	if (node->right != nullptr && node->right->parent != node)
 		return false;
-	int expectedHeight = 1 + maxOf(getHeight(node->left), getHeight(node->right));
+	if (!checkNode(node->leftAVL(), low, node))
+		return false;
+	if (!checkNode(node->rightAVL(), node, high))
+		return false;
+	int expectedHeight = 1 + maxOf(getHeight(node->leftAVL()), getHeight(node->rightAVL()));
 	if (node->height != expectedHeight)
 		return false;
-	int expectedSize = 1 + getSize(node->left) + getSize(node->right);
+	int expectedSize = 1 + getSize(node->leftAVL()) + getSize(node->rightAVL());
 	if (node->size != expectedSize)
 		return false;
 	int balance = balanceFactor(node);
@@ -438,10 +405,10 @@ bool AVLTree::checkSizes(AVLNode* node)
 {
 	if (node == nullptr)
 		return true;
-	int expectedSize = 1 + getSize(node->left) + getSize(node->right);
+	int expectedSize = 1 + getSize(node->leftAVL()) + getSize(node->rightAVL());
 	if (node->size != expectedSize)
 		return false;
-	return checkSizes(node->left) && checkSizes(node->right);
+	return checkSizes(node->leftAVL()) && checkSizes(node->rightAVL());
 }
 
 static void writeNode(fstream& file, AVLNode* node)
@@ -453,8 +420,8 @@ static void writeNode(fstream& file, AVLNode* node)
 	}
 
 	file << node->key << " ";
-	writeNode(file, node->left);
-	writeNode(file, node->right);
+	writeNode(file, node->leftAVL());
+	writeNode(file, node->rightAVL());
 }
 
 void AVLTree::skipSpaces(const char* buffer, int& position) const
@@ -516,8 +483,8 @@ bool AVLTree::writeNodeBuf(AVLNode* node, char* buffer, int capacity, int& lengt
 	if (!putInt(buffer, capacity, length, node->key) ||
 		!putChar(buffer, capacity, length, ' '))
 		return false;
-	return writeNodeBuf(node->left, buffer, capacity, length) &&
-		writeNodeBuf(node->right, buffer, capacity, length);
+	return writeNodeBuf(node->leftAVL(), buffer, capacity, length) &&
+		writeNodeBuf(node->rightAVL(), buffer, capacity, length);
 }
 
 AVLNode* AVLTree::readNode(fstream& file, bool& success)
@@ -541,8 +508,14 @@ AVLNode* AVLTree::readNode(fstream& file, bool& success)
 
 	AVLNode* node = new AVLNode(getNextId(), key);
 	node->left = readNode(file, success);
+	if (node->left != nullptr)
+		node->left->parent = node;
 	if (success)
+	{
 		node->right = readNode(file, success);
+		if (node->right != nullptr)
+			node->right->parent = node;
+	}
 	if (!success)
 	{
 		destroyTree(node);
@@ -617,8 +590,14 @@ AVLNode* AVLTree::parseNode(const char* buffer, int& position, bool& success)
 
 	AVLNode* node = new AVLNode(getNextId(), key);
 	node->left = parseNode(buffer, position, success);
+	if (node->left != nullptr)
+		node->left->parent = node;
 	if (success)
+	{
 		node->right = parseNode(buffer, position, success);
+		if (node->right != nullptr)
+			node->right->parent = node;
+	}
 	if (!success)
 	{
 		destroyTree(node);
@@ -633,6 +612,8 @@ AVLNode* AVLTree::parseNode(const char* buffer, int& position, bool& success)
 bool AVLTree::finishLoad(AVLNode* newRoot, AVLNode* oldRoot, int oldNextId, bool success, bool wasRecording)
 {
 	root = newRoot;
+	if (root != nullptr)
+		root->parent = nullptr;
 	if (success)
 		success = isValid();
 	if (!success)
@@ -658,18 +639,22 @@ int AVLTree::balanceFactor(const AVLNode* node) const
 {
 	if (node == nullptr)
 		return 0;
-	return getHeight(node->left) - getHeight(node->right);
+	return getHeight(node->leftAVL()) - getHeight(node->rightAVL());
 }
 
 //3.2 & 3.3 - rotations and manual repair (5.4)
 
 AVLNode* AVLTree::rotateLeft(AVLNode* z)
 {
-	AVLNode* y = z->right;
-	AVLNode* T2 = y->left;
+	AVLNode* y = z->rightAVL();
+	AVLNode* T2 = y->leftAVL();
 
+	y->parent = z->parent;
 	y->left = z;
+	z->parent = y;
 	z->right = T2;
+	if (T2 != nullptr)
+		T2->parent = z;
 
 	updateNode(z);
 	updateNode(y);
@@ -679,11 +664,15 @@ AVLNode* AVLTree::rotateLeft(AVLNode* z)
 
 AVLNode* AVLTree::rotateRight(AVLNode* z)
 {
-	AVLNode* y = z->left;
-	AVLNode* T2 = y->right;
+	AVLNode* y = z->leftAVL();
+	AVLNode* T2 = y->rightAVL();
 
+	y->parent = z->parent;
 	y->right = z;
+	z->parent = y;
 	z->left = T2;
+	if (T2 != nullptr)
+		T2->parent = z;
 
 	updateNode(z);
 	updateNode(y);
@@ -696,12 +685,14 @@ bool AVLTree::rotateAtNode(int pivotId, bool leftRotation)
 	eventLog.clear();
 	lastRotation = NONE;
 	bool rotated = false;
-	root = rotateNode(root, pivotId, leftRotation, rotated);
+	root = rotateNode(getRoot(), pivotId, leftRotation, rotated);
+	if (root != nullptr)
+		root->parent = nullptr;
 	int resFlag = 0;
 	if (rotated)
 		resFlag = 1;
-	logEvent(EVENT_DONE, getNodeId(root), 0, 0, EVENT_SIDE_ROOT,
-		pivotId, resFlag, 0, getSize(root));
+	logEvent(EVENT_DONE, getNodeId(getRoot()), 0, 0, EVENT_SIDE_ROOT,
+		pivotId, resFlag, 0, getSize(getRoot()));
 	return rotated;
 }
 
@@ -721,10 +712,12 @@ AVLNode* AVLTree::rebalance(AVLNode* node)
 	if (balance > 1)
 	{
 		int pivotId = node->id;
-		if (balanceFactor(node->left) < 0)
+		if (balanceFactor(node->leftAVL()) < 0)
 		{
 			int childPivotId = node->left->id;
-			node->left = rotateLeft(node->left);
+			node->left = rotateLeft(node->leftAVL());
+			if (node->left != nullptr)
+				node->left->parent = node;
 			logEvent(EVENT_ROTATE, childPivotId, pivotId, 0, EVENT_SIDE_LEFT, 0, 0, 0, 0, RR);
 			lastRotation = LR;
 		}
@@ -740,10 +733,12 @@ AVLNode* AVLTree::rebalance(AVLNode* node)
 	else if (balance < -1)
 	{
 		int pivotId = node->id;
-		if (balanceFactor(node->right) > 0)
+		if (balanceFactor(node->rightAVL()) > 0)
 		{
 			int childPivotId = node->right->id;
-			node->right = rotateRight(node->right);
+			node->right = rotateRight(node->rightAVL());
+			if (node->right != nullptr)
+				node->right->parent = node;
 			logEvent(EVENT_ROTATE, childPivotId, pivotId, 0, EVENT_SIDE_RIGHT, 0, 0, 0, 0, LL);
 			lastRotation = RL;
 		}
@@ -774,41 +769,48 @@ bool AVLTree::remove(int key)
 	eventLog.clear();
 	lastRotation = NONE;
 	removedFlag = false;
-	root = deleteHelper(root, key, 0, EVENT_SIDE_ROOT);
+	root = deleteHelper(getRoot(), key, 0, EVENT_SIDE_ROOT);
+	if (root != nullptr)
+		root->parent = nullptr;
 	int resFlag = 0;
 	if (removedFlag)
 		resFlag = 1;
-	logEvent(EVENT_DONE, getNodeId(root), 0, 0, EVENT_SIDE_ROOT,
-		key, resFlag, 0, getSize(root));
+	logEvent(EVENT_DONE, getNodeId(getRoot()), 0, 0, EVENT_SIDE_ROOT,
+		key, resFlag, 0, getSize(getRoot()));
 	return removedFlag;
 }
 
 AVLNode* AVLTree::search(int key)
 {
 	eventLog.clear();
-	AVLNode* node = root;
+	AVLNode* node = getRoot();
 	while (node != nullptr)
 	{
 		recordVisit(node->id);
 		if (key < node->key)
 		{
 			recordCompare(node->id, key, -1);
-			node = node->left;
+			node = node->leftAVL();
 		}
 		else if (key > node->key)
 		{
 			recordCompare(node->id, key, 1);
-			node = node->right;
+			node = node->rightAVL();
 		}
 		else
 		{
 			recordCompare(node->id, key, 0);
-			logEvent(EVENT_DONE, node->id, 0, 0, EVENT_SIDE_ROOT, key, 1, 0, getSize(root));
+			logEvent(EVENT_DONE, node->id, 0, 0, EVENT_SIDE_ROOT, key, 1, 0, getSize(getRoot()));
 			return node;
 		}
 	}
-	logEvent(EVENT_DONE, 0, 0, 0, EVENT_SIDE_ROOT, key, 0, 0, getSize(root));
+	logEvent(EVENT_DONE, 0, 0, 0, EVENT_SIDE_ROOT, key, 0, 0, getSize(getRoot()));
 	return nullptr;
+}
+
+AVLNode* AVLTree::findMin()
+{
+	return findMin(getRoot());
 }
 
 AVLNode* AVLTree::findMin(AVLNode* node)
@@ -823,13 +825,13 @@ AVLNode* AVLTree::findMin(AVLNode* node)
 		resFound = 1;
 	}
 	logEvent(EVENT_DONE, getNodeId(res), 0, 0, EVENT_SIDE_ROOT,
-		resKey, resFound, 0, getSize(root));
+		resKey, resFound, 0, getSize(getRoot()));
 	return res;
 }
 
 AVLNode* AVLTree::findNodeById(int targetId)
 {
-	return findById(root, targetId);
+	return findById(getRoot(), targetId);
 }
 
 //3.5 - order statistics (5.4)
@@ -838,17 +840,17 @@ AVLNode* AVLTree::findNodeById(int targetId)
 AVLNode* AVLTree::kth(int k)
 {
 	eventLog.clear();
-	if (k < 1 || k > getSize(root))
+	if (k < 1 || k > getSize(getRoot()))
 	{
-		logEvent(EVENT_DONE, 0, 0, 0, EVENT_SIDE_ROOT, k, 0, 0, getSize(root));
+		logEvent(EVENT_DONE, 0, 0, 0, EVENT_SIDE_ROOT, k, 0, 0, getSize(getRoot()));
 		return nullptr;
 	}
 
-	AVLNode* node = root;
+	AVLNode* node = getRoot();
 	while (node != nullptr)
 	{
 		recordVisit(node->id);
-		int leftSize = getSize(node->left);
+		int leftSize = getSize(node->leftAVL());
 		//if k matches leftSize + 1, this node is the exact k-th smallest
 		if (k == leftSize + 1)
 		{
@@ -856,15 +858,15 @@ AVLNode* AVLTree::kth(int k)
 			return node;
 		}
 		if (k <= leftSize)
-			node = node->left;
+			node = node->leftAVL();
 		else
 		{
 			//skip the left subtree and current node, then keep searching right
 			k = k - leftSize - 1;
-			node = node->right;
+			node = node->rightAVL();
 		}
 	}
-	logEvent(EVENT_DONE, 0, 0, 0, EVENT_SIDE_ROOT, k, 0, 0, getSize(root));
+	logEvent(EVENT_DONE, 0, 0, 0, EVENT_SIDE_ROOT, k, 0, 0, getSize(getRoot()));
 	return nullptr;
 }
 
@@ -872,7 +874,7 @@ int AVLTree::rank(int key)
 {
 	eventLog.clear();
 	int result = countRank(key, true);
-	logEvent(EVENT_DONE, getNodeId(root), 0, 0, EVENT_SIDE_ROOT, key, result, 0, getSize(root));
+	logEvent(EVENT_DONE, getNodeId(getRoot()), 0, 0, EVENT_SIDE_ROOT, key, result, 0, getSize(getRoot()));
 	return result;
 }
 
@@ -881,11 +883,11 @@ int AVLTree::countInRange(int low, int high)
 	eventLog.clear();
 	if (low > high)
 	{
-		logEvent(EVENT_DONE, getNodeId(root), 0, 0, EVENT_SIDE_ROOT, high, 0, low, getSize(root));
+		logEvent(EVENT_DONE, getNodeId(getRoot()), 0, 0, EVENT_SIDE_ROOT, high, 0, low, getSize(getRoot()));
 		return 0;
 	}
 	int result = countRank(high, true) - countRank(low, false);
-	logEvent(EVENT_DONE, getNodeId(root), 0, 0, EVENT_SIDE_ROOT, high, result, low, getSize(root));
+	logEvent(EVENT_DONE, getNodeId(getRoot()), 0, 0, EVENT_SIDE_ROOT, high, result, low, getSize(getRoot()));
 	return result;
 }
 
@@ -893,17 +895,19 @@ int AVLTree::countInRange(int low, int high)
 
 bool AVLTree::isBalanced()
 {
-	return isBalancedNode(root);
+	return isBalancedNode(getRoot());
 }
 
 bool AVLTree::isValid()
 {
-	return checkNode(root, nullptr, nullptr);
+	if (root != nullptr && root->parent != nullptr)
+		return false;
+	return checkNode(getRoot(), nullptr, nullptr);
 }
 
 bool AVLTree::validateSizes()
 {
-	return checkSizes(root);
+	return checkSizes(getRoot());
 }
 
 //reading and writing functions (section 8)
@@ -911,14 +915,14 @@ bool AVLTree::validateSizes()
 //saves the tree to a file stream in preorder with '#' null markers
 void AVLTree::writePreorder(fstream& file) const
 {
-	writeNode(file, root);
+	writeNode(file, getRoot());
 }
 
 bool AVLTree::readPreorder(fstream& file)
 {
 	bool wasRecording = eventLog.isRecording();
 	eventLog.setRecording(false);
-	AVLNode* oldRoot = root;
+	AVLNode* oldRoot = getRoot();
 	int oldNextId = nextId;
 	root = nullptr;
 	nextId = 1;
@@ -939,7 +943,7 @@ bool AVLTree::serializeToBuffer(char* buffer, int capacity, int& length) const
 	if (buffer == nullptr || capacity < 1)
 		return false;
 	buffer[0] = '\0';
-	if (!writeNodeBuf(root, buffer, capacity, length))
+	if (!writeNodeBuf(getRoot(), buffer, capacity, length))
 	{
 		buffer[0] = '\0';
 		length = 0;
@@ -956,7 +960,7 @@ bool AVLTree::restoreFromBuffer(const char* buffer)
 
 	bool wasRecording = eventLog.isRecording();
 	eventLog.setRecording(false);
-	AVLNode* oldRoot = root;
+	AVLNode* oldRoot = getRoot();
 	int oldNextId = nextId;
 	root = nullptr;
 	nextId = 1;

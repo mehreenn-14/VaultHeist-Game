@@ -7,6 +7,8 @@
 #include <string>
 #include "avl.h"
 #include "heap.h"
+#include "binarytree.h"
+#include "bst.h"
 #include "SaveManager.h"
 #include "ScoreSystem.h"
 using namespace std;
@@ -22,6 +24,16 @@ const int LEVEL_MODE_HEAP_REPAIR = 8;
 const int LEVEL_MODE_HEAP_EXTRACT = 9;
 const int LEVEL_MODE_HEAP_RACE = 10;
 const int LEVEL_MODE_HEAP_BOSS = 11;
+const int LEVEL_MODE_TRAVERSAL = 12;
+const int LEVEL_MODE_RECONSTRUCT = 13;
+const int LEVEL_MODE_HEIGHT_DIAMETER = 14;
+const int LEVEL_MODE_LCA_PATH = 15;
+const int LEVEL_MODE_MIRROR = 16;
+const int LEVEL_MODE_BST_SEARCH = 17;
+const int LEVEL_MODE_BST_INSERT = 18;
+const int LEVEL_MODE_BST_DELETE = 19;
+const int LEVEL_MODE_BST_RANGE = 20;
+const int LEVEL_MODE_BST_BOSS = 21;
 
 const int ACT_1 = 1;
 const int ACT_2 = 2;
@@ -33,30 +45,38 @@ struct CampaignNode
 	int act;
 	int levelId;        // matches LevelDefinition::levelId, or -1 if not implemented
 	const char* label;  // display label e.g. "3.1 - Read the Badges"
-	bool implemented;   // false for Act 1, 2 nodes
+	bool implemented;
 };
 
 static const CampaignNode CAMPAIGN[] = {
-	{ ACT_1, -1, "Act 1 - The Vault Door",           false },
-	{ ACT_2, -1, "Act 2 - The Plain BST Wing",       false },
-	{ ACT_3, 10, "3.1 - Read the Badges",            true  },
-	{ ACT_3, 11, "3.2 - Single Rotations",           true  },
-	{ ACT_3, 12, "3.3 - Double Rotations",           true  },
-	{ ACT_3, 13, "3.4 - Auto + Prediction",          true  },
-	{ ACT_3, 14, "3.4B - Architect's Gauntlet",      true  },
-	{ ACT_3, 15, "3.5 - Boss: Order-Statistic",      true  },
-	{ ACT_3, 99, "Endless Survival",                 true  },
-	{ ACT_4, 20, "4.1 - Activate the Vault",         true  },
-	{ ACT_4, 21, "4.2 - Repair the Security Locks",  true  },
-	{ ACT_4, 22, "4.3 - Extract Greatest Treasure",  true  },
-	{ ACT_4, 23, "4.4 - Race Against the Guards",    true  },
-	{ ACT_4, 24, "4.5 - Final Vault Boss",           true  },
+	{ ACT_1, 1,  "1.1 - The Patrol Route",          true  },
+	{ ACT_1, 2,  "1.2 - Decode the Blueprint",      true  },
+	{ ACT_1, 3,  "1.3 - Upward Alarm",              true  },
+	{ ACT_1, 4,  "1.4 - Escape Route Junction",     true  },
+	{ ACT_1, 5,  "1.5 - Mirror the Vault",          true  },
+	{ ACT_2, 6,  "2.1 - Search Heist",              true  },
+	{ ACT_2, 7,  "2.2 - Stash Loot",                true  },
+	{ ACT_2, 8,  "2.3 - Steal and Collapse",        true  },
+	{ ACT_2, 9,  "2.4 - Range Raid",                true  },
+	{ ACT_2, 17, "2.5 - Boss: The Lazy Architect",  true  },
+	{ ACT_3, 10, "3.1 - Read the Badges",           true  },
+	{ ACT_3, 11, "3.2 - Single Rotations",          true  },
+	{ ACT_3, 12, "3.3 - Double Rotations",          true  },
+	{ ACT_3, 13, "3.4 - Auto + Prediction",         true  },
+	{ ACT_3, 14, "3.4B - Architect's Gauntlet",     true  },
+	{ ACT_3, 15, "3.5 - Boss: Order-Statistic",     true  },
+	{ ACT_3, 99, "Endless Survival",                true  },
+	{ ACT_4, 20, "4.1 - Activate the Vault",        true  },
+	{ ACT_4, 21, "4.2 - Repair the Security Locks", true  },
+	{ ACT_4, 22, "4.3 - Extract Greatest Treasure", true  },
+	{ ACT_4, 23, "4.4 - Race Against the Guards",   true  },
+	{ ACT_4, 24, "4.5 - Final Vault Boss",          true  },
 };
 static const int CAMPAIGN_COUNT = sizeof(CAMPAIGN) / sizeof(CAMPAIGN[0]);
 
 typedef void (*TreeMutationCallback)(void* userData);
 
-const int MAX_LEVEL_DEFS = 20;
+const int MAX_LEVEL_DEFS = 32;
 const int MAX_STAGE_COUNT = 6;
 const int MAX_STAGE_KEYS = 24;
 const int MAX_BOSS_QUERIES = 6;
@@ -92,8 +112,37 @@ class LevelManager
 	AVLTree* scratchTree;
 	MaxHeap* activeHeap;
 	MaxHeap* scratchHeap;
+	BinaryTree* activeBinaryTree;
+	BinaryTree* expectedBinaryTree;
+	BST* activeBST;
 	SaveManager saveManager;
 	ScoreSystem scoreSystem;
+
+	// Act 1 & Act 2 runtime state
+	int act1ExpectedIds[MAX_BADGE_TARGETS];
+	bool act1Tagged[MAX_BADGE_TARGETS];
+	int act1TotalSteps;
+	int act1Step;
+	int act1TraversalType; // 0=Pre, 1=In, 2=Post, 3=Level
+	int act1TargetA;
+	int act1TargetB;
+	int act1ExpectedLCAId;
+	bool act1LCAFound;
+	bool act1HeightsDone;
+	int act1ExpectedDiameter;
+	string act1SeqLine1;
+	string act1SeqLine2;
+
+	int act2QueryIndex;
+	int act2TargetKey;
+	int act2PathNodeIds[MAX_BADGE_TARGETS];
+	int act2PathLength;
+	int act2PathStep;
+	int act2RangeLo;
+	int act2RangeHi;
+	int act2SkippedIds[MAX_BADGE_TARGETS];
+	int act2SkippedCount;
+	bool act2RangeRevealed;
 
 	// Undo ring/stack of tree/heap snapshots + state
 	char undoBuffers[MAX_UNDO_HISTORY][SNAPSHOT_BUF_CAPACITY];
@@ -173,6 +222,8 @@ public:
 	void setTreeMutatedCallbacks(TreeMutationCallback willMutateCb, TreeMutationCallback didMutateCb, void* userData);
 
 	bool loadLevelFile(const char* fileName, bool append = false);
+	void loadDefaultAct1Levels();
+	void loadDefaultAct2Levels();
 	void loadDefaultLevels();
 	void loadDefaultAct4Levels();
 
@@ -214,6 +265,40 @@ public:
 	int getExpectedPivotId() const;
 	bool isStageWaitingAdvance() const;
 	void saveEndlessRunToLeaderboard();
+
+	// Act 1 & Act 2 mode queries & player actions
+	bool isAct1Mode(int mode) const;
+	bool isAct2Mode(int mode) const;
+	bool isCurrentLevelAct1() const;
+	bool isCurrentLevelAct2() const;
+
+	BinaryTree* getBinaryTree();
+	const BinaryTree* getBinaryTree() const;
+	BST* getBST();
+	const BST* getBST() const;
+	EventLog& getActiveTreeLog();
+	const EventLog& getActiveTreeLog() const;
+
+	bool handleAct1AutoStep();
+	bool handleAct1PreviewTraversal();
+	bool handleAct1Reconstruct(bool usePreIn);
+	bool handleAct1ReportDiameter();
+	bool handleAct1AutoMirror();
+
+	bool handleAct2AutoStep();
+	bool handleAct2RejectDuplicate();
+	bool handleAct2DeleteCaseChoice(int caseType); // 0=leaf, 1=one child, 2=two children
+	bool handleAct2RunRangeQuery();
+
+	bool isAct12NodeTagged(int nodeId) const;
+	int getAct12NodeOrderTag(int nodeId) const;
+	bool isAct2NodeSkipped(int nodeId) const;
+	bool isAct12TargetNode(int nodeId) const;
+	bool isAct1HeightsDone() const;
+	bool isAct1LCAFound() const;
+	int getAct1TraversalType() const;
+	int getAct2TargetKey() const;
+	string getAct12PanelSummary() const;
 
 	// Act 4 Heap player actions
 	bool isHeapMode(int mode) const;
@@ -291,4 +376,10 @@ private:
 	void computePredictionForNextKey();
 	void setupBossQuery(int queryIdx);
 	void checkAct4Completion();
+	void buildAct1TreeFromKeys(BinaryTree* bt, const int* keys, int count);
+	void setupAct1Stage(int stageIdx);
+	void setupAct2Stage(int stageIdx);
+	void setupAct2Wave(int queryIdx);
+	void collectSubtreeIds(TreeNode* node, int* outIds, int& outCount, int maxCount) const;
+	void computeAct2RangeInfo(TreeNode* node);
 };

@@ -1,16 +1,22 @@
 #include <iostream>
 #include <cstdlib>
-#include <cstring>
-#include <chrono>
+#include <ctime>
 #include <iomanip>
+#include <string>
 #include "heap.h"
 using namespace std;
 
-using HighResClock = std::chrono::high_resolution_clock;
-
-static double elapsedMs(HighResClock::time_point start, HighResClock::time_point end)
+static double elapsedMs(clock_t start, clock_t end)
 {
-	return std::chrono::duration<double, std::milli>(end - start).count();
+	return (static_cast<double>(end - start) * 1000.0) / static_cast<double>(CLOCKS_PER_SEC);
+}
+
+static void copyIntArray(int* dst, const int* src, int n)
+{
+	for (int i = 0; i < n; i++)
+	{
+		dst[i] = src[i];
+	}
 }
 
 static void fillRandom(int* arr, int n, unsigned int seed)
@@ -213,9 +219,9 @@ static void runBuildBenchmark(int n)
 		else fillSorted(arr, n);
 
 		h.resetMetrics();
-		HighResClock::time_point start = HighResClock::now();
+		clock_t start = clock();
 		h.buildMaxHeap(arr, n);
-		HighResClock::time_point end = HighResClock::now();
+		clock_t end = clock();
 
 		double ms = elapsedMs(start, end);
 		cout << left << setw(8) << n
@@ -247,9 +253,9 @@ static void runHeapSortBenchmark(int n)
 		else fillDuplicateHeavy(arr, n, 4600u + static_cast<unsigned int>(n));
 
 		h.resetMetrics();
-		HighResClock::time_point start = HighResClock::now();
+		clock_t start = clock();
 		h.heapSort(arr, n);
-		HighResClock::time_point end = HighResClock::now();
+		clock_t end = clock();
 
 		double ms = elapsedMs(start, end);
 		cout << left << setw(8) << n
@@ -284,9 +290,9 @@ static void runSortingComparison(int n)
 		// 1) Heap Sort (in-place on MaxHeap's internal array)
 		{
 			h.resetMetrics();
-			HighResClock::time_point t0 = HighResClock::now();
+			clock_t t0 = clock();
 			h.heapSort(base, n);
-			HighResClock::time_point t1 = HighResClock::now();
+			clock_t t1 = clock();
 			cout << left << setw(8) << n
 				<< setw(12) << distNames[d]
 				<< setw(16) << "Heap Sort"
@@ -299,11 +305,11 @@ static void runSortingComparison(int n)
 
 		// 2) Merge Sort
 		{
-			memcpy(work, base, static_cast<size_t>(n) * sizeof(int));
+			copyIntArray(work, base, n);
 			SortMetrics m;
-			HighResClock::time_point t0 = HighResClock::now();
+			clock_t t0 = clock();
 			mergeSort(work, n, m);
-			HighResClock::time_point t1 = HighResClock::now();
+			clock_t t1 = clock();
 			cout << left << setw(8) << n
 				<< setw(12) << distNames[d]
 				<< setw(16) << "Merge Sort"
@@ -316,11 +322,11 @@ static void runSortingComparison(int n)
 
 		// 3) Quick Sort
 		{
-			memcpy(work, base, static_cast<size_t>(n) * sizeof(int));
+			copyIntArray(work, base, n);
 			SortMetrics m;
-			HighResClock::time_point t0 = HighResClock::now();
+			clock_t t0 = clock();
 			quickSort(work, n, m);
-			HighResClock::time_point t1 = HighResClock::now();
+			clock_t t1 = clock();
 			cout << left << setw(8) << n
 				<< setw(12) << distNames[d]
 				<< setw(16) << "Quick Sort"
@@ -333,11 +339,11 @@ static void runSortingComparison(int n)
 
 		// 4) Insertion Sort
 		{
-			memcpy(work, base, static_cast<size_t>(n) * sizeof(int));
+			copyIntArray(work, base, n);
 			SortMetrics m;
-			HighResClock::time_point t0 = HighResClock::now();
+			clock_t t0 = clock();
 			insertionSort(work, n, m);
-			HighResClock::time_point t1 = HighResClock::now();
+			clock_t t1 = clock();
 			cout << left << setw(8) << n
 				<< setw(12) << distNames[d]
 				<< setw(16) << "Insertion Sort"

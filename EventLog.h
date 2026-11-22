@@ -14,8 +14,12 @@ const int EVENT_UPDATE_HEIGHT = 7;
 const int EVENT_UPDATE_SIZE = 8;
 const int EVENT_BALANCE_ALERT = 9;
 const int EVENT_DONE = 10;
-// removed: subtree highlight not implemented
+const int EVENT_HIGHLIGHT_SUBTREE = 11;
 const int EVENT_DUPLICATE = 12;
+
+const int HIGHLIGHT_VISITED = 1;
+const int HIGHLIGHT_SKIPPED = 2;
+const int HIGHLIGHT_RESULT = 3;
 
 const int EVENT_SIDE_ROOT = 0;
 const int EVENT_SIDE_LEFT = 1;

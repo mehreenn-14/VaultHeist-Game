@@ -1,18 +1,16 @@
 #include <iostream>
 #include <fstream>
 #include <cstdlib>
-#include <chrono>
+#include <ctime>
 #include <cmath>
 #include <iomanip>
 #include <string>
 #include "avl.h"
 using namespace std;
 
-using HighResClock = std::chrono::high_resolution_clock;
-
-static double elapsedMs(HighResClock::time_point start, HighResClock::time_point end)
+static double elapsedMs(clock_t start, clock_t end)
 {
-	return std::chrono::duration<double, std::milli>(end - start).count();
+	return (static_cast<double>(end - start) * 1000.0) / static_cast<double>(CLOCKS_PER_SEC);
 }
 
 // Helper for teammates's plain BST O(n) inorder kth scan hook
@@ -22,7 +20,7 @@ int inorderKthScanSimulatedOnNodes(AVLNode* node, int& counter, int targetK)
 	{
 		return -1;
 	}
-	int leftVal = inorderKthScanSimulatedOnNodes(node->left, counter, targetK);
+	int leftVal = inorderKthScanSimulatedOnNodes(node->leftAVL(), counter, targetK);
 	if (counter == targetK)
 	{
 		return leftVal;
@@ -32,7 +30,7 @@ int inorderKthScanSimulatedOnNodes(AVLNode* node, int& counter, int targetK)
 	{
 		return node->key;
 	}
-	return inorderKthScanSimulatedOnNodes(node->right, counter, targetK);
+	return inorderKthScanSimulatedOnNodes(node->rightAVL(), counter, targetK);
 }
 
 void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* randomKeys)
@@ -46,12 +44,12 @@ void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* ran
 	// 1. Sorted Insertion (1 .. n)
 	sortedTree->clear();
 	sortedTree->setEventRecording(false);
-	HighResClock::time_point startSortedIns = HighResClock::now();
+	clock_t startSortedIns = clock();
 	for (int i = 1; i <= n; i++)
 	{
 		sortedTree->insert(i);
 	}
-	HighResClock::time_point endSortedIns = HighResClock::now();
+	clock_t endSortedIns = clock();
 	int sortedHeight = sortedTree->getHeight(sortedTree->getRoot());
 	int sortedInsertRotations = sortedTree->getRotationCount();
 	double sortedInsMs = elapsedMs(startSortedIns, endSortedIns);
@@ -60,7 +58,7 @@ void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* ran
 	randomTree->clear();
 	randomTree->setEventRecording(false);
 	int uniqueInserted = 0;
-	HighResClock::time_point startRandIns = HighResClock::now();
+	clock_t startRandIns = clock();
 	for (int i = 0; i < n; i++)
 	{
 		if (randomTree->insert(randomKeys[i]))
@@ -78,7 +76,7 @@ void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* ran
 		}
 		filler += 3;
 	}
-	HighResClock::time_point endRandIns = HighResClock::now();
+	clock_t endRandIns = clock();
 	int randomHeight = randomTree->getHeight(randomTree->getRoot());
 	int randomInsertRotations = randomTree->getRotationCount();
 	double randInsMs = elapsedMs(startRandIns, endRandIns);
@@ -86,30 +84,30 @@ void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* ran
 	// 3. 10,000 Random Searches (average comparisons/steps and time)
 	const int SEARCH_TRIALS = 10000;
 	sortedTree->resetStepCount();
-	HighResClock::time_point startSortedSearch = HighResClock::now();
+	clock_t startSortedSearch = clock();
 	for (int q = 0; q < SEARCH_TRIALS; q++)
 	{
 		int target = (q % n) + 1;
 		sortedTree->search(target);
 	}
-	HighResClock::time_point endSortedSearch = HighResClock::now();
+	clock_t endSortedSearch = clock();
 	double avgStepsSortedSearch = static_cast<double>(sortedTree->getComparisonCount()) / static_cast<double>(SEARCH_TRIALS);
 	double sortedSearchMs = elapsedMs(startSortedSearch, endSortedSearch);
 
 	randomTree->resetStepCount();
-	HighResClock::time_point startRandSearch = HighResClock::now();
+	clock_t startRandSearch = clock();
 	for (int q = 0; q < SEARCH_TRIALS; q++)
 	{
 		int target = randomKeys[q % n];
 		randomTree->search(target);
 	}
-	HighResClock::time_point endRandSearch = HighResClock::now();
+	clock_t endRandSearch = clock();
 	double avgStepsRandSearch = static_cast<double>(randomTree->getComparisonCount()) / static_cast<double>(SEARCH_TRIALS);
 	double randSearchMs = elapsedMs(startRandSearch, endRandSearch);
 
 	// 4. Order Statistics: 1,000 kth(k) queries on AVL O(log n) vs O(n) Inorder Scan (BST hook)
 	const int KTH_TRIALS = 1000;
-	HighResClock::time_point startAvlKth = HighResClock::now();
+	clock_t startAvlKth = clock();
 	int checksumAvl = 0;
 	for (int q = 0; q < KTH_TRIALS; q++)
 	{
@@ -117,11 +115,11 @@ void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* ran
 		AVLNode* res = sortedTree->kth(k);
 		if (res != nullptr) checksumAvl += res->key;
 	}
-	HighResClock::time_point endAvlKth = HighResClock::now();
+	clock_t endAvlKth = clock();
 	double avlKthMs = elapsedMs(startAvlKth, endAvlKth);
 
 	// TEAMMATE BST HOOK: Replace inorderKthScanSimulatedOnNodes with teammate's BST::kthSmallest(k) when merging Act 2
-	HighResClock::time_point startInorderKth = HighResClock::now();
+	clock_t startInorderKth = clock();
 	int checksumInorder = 0;
 	for (int q = 0; q < KTH_TRIALS; q++)
 	{
@@ -129,7 +127,7 @@ void runExperimentForN(int n, AVLTree* sortedTree, AVLTree* randomTree, int* ran
 		int cnt = 0;
 		checksumInorder += inorderKthScanSimulatedOnNodes(sortedTree->getRoot(), cnt, k);
 	}
-	HighResClock::time_point endInorderKth = HighResClock::now();
+	clock_t endInorderKth = clock();
 	double inorderKthMs = elapsedMs(startInorderKth, endInorderKth);
 
 	// 5. Deletions: average rotations per delete and maximum rotations in a single delete

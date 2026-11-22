@@ -2,7 +2,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <string>
-#include "EventLog.h"
+#include "bst.h"
 using namespace std;
 
 const int NONE = -1;
@@ -10,50 +10,42 @@ const int LL = 1;
 const int RR = 2;
 const int LR = 3;
 const int RL = 4;
-class AVLNode 
+
+// Manual §5.1: AVLNode extends BSTNode (TreeNode) with height (leaf = 1) and subtree size (leaf = 1)
+class AVLNode : public BSTNode
 {
 public:
-	int id;
-	int key;
 	int height;
 	int size;
-	AVLNode* left;
-	AVLNode* right;
 
-	AVLNode(int newId, int newKey)
+	AVLNode(int newId, int newKey) : BSTNode(newId, newKey)
 	{
-		id = newId;
-		key = newKey;
 		height = 1;
 		size = 1;
-		left = nullptr;
-		right = nullptr;
 	}
 
+	AVLNode* leftAVL() const { return static_cast<AVLNode*>(left); }
+	AVLNode* rightAVL() const { return static_cast<AVLNode*>(right); }
+	AVLNode* parentAVL() const { return static_cast<AVLNode*>(parent); }
 };
 
-
-class AVLTree
+// Manual §4.2: AVLTree extends BST with balance factor, rotations, order-statistic size, kth, rank
+class AVLTree : public BST
 {
-	AVLNode* root;
-	int nextId;
 	int lastRotation;
 	int rotationCount;
-	int stepCount;
-	int comparisonCount;
-	bool insertedFlag;
-	bool removedFlag;
-	EventLog eventLog;
 
 public:
 	AVLTree();
 	AVLTree(const AVLTree&) = delete;
 	AVLTree& operator=(const AVLTree&) = delete;
-	int getNextId();
+	~AVLTree() override;
+
 	AVLNode* insertNode(AVLNode* node, int key);
-	bool insert(int key);
+	bool insert(int key) override;
 	void destroyTree(AVLNode* node);
-	AVLNode* getRoot() const;
+	AVLNode* getRoot() const override;
+	int getHeight() const override;
 	int getHeight(const AVLNode* node) const;
 	int getSize(const AVLNode* node) const;
 	int balanceFactor(const AVLNode* node) const;
@@ -64,8 +56,9 @@ public:
 	int getRotationCount() const;
 	string rotationName(int code) const;
 	AVLNode* rebalance(AVLNode* node);
+	AVLNode* findMin() override;
 	AVLNode* findMin(AVLNode* node);
-	bool remove(int key);
+	bool remove(int key) override;
 	AVLNode* deleteNode(AVLNode* node, int key);
 	bool isBalanced();
 	bool isValid();
@@ -74,22 +67,16 @@ public:
 	AVLNode* kth(int k);
 	int rank(int key);
 	int countInRange(int low, int high);
-	AVLNode* search(int key);
-	AVLNode* findNodeById(int targetId);
+	AVLNode* search(int key) override;
+	AVLNode* findNodeById(int targetId) override;
 	bool insertUnbalanced(int key);
 	bool rotateAtNode(int pivotId, bool leftRotation);
 	bool validateSizes();
-	void clear();
-	int getStepCount() const;
-	int getComparisonCount() const;
-	void resetStepCount();
-	void setEventRecording(bool enabled);
-	EventLog& getEventLog();
+	void clear() override;
 	void writePreorder(fstream& file) const;
 	bool readPreorder(fstream& file);
-	bool serializeToBuffer(char* buffer, int capacity, int& length) const;
-	bool restoreFromBuffer(const char* buffer);
-	~AVLTree();
+	bool serializeToBuffer(char* buffer, int capacity, int& length) const override;
+	bool restoreFromBuffer(const char* buffer) override;
 
 private:
 	int getNodeId(const AVLNode* node) const;
@@ -110,9 +97,4 @@ private:
 	bool putChar(char* buffer, int capacity, int& length, char value) const;
 	bool putInt(char* buffer, int capacity, int& length, int value) const;
 	bool finishLoad(AVLNode* newRoot, AVLNode* oldRoot, int oldNextId, bool success, bool wasRecording);
-	void logEvent(int type, int nodeId = 0, int otherNodeId = 0, int parentId = 0,
-		int side = EVENT_SIDE_ROOT, int key = 0, int result = 0,
-		int oldValue = 0, int newValue = 0, int rotation = 0, int mode = 0);
-	void recordVisit(int nodeId);
-	void recordCompare(int nodeId, int key, int result);
 };

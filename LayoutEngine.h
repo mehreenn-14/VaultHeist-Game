@@ -2,6 +2,7 @@
 #include <cmath>
 #include "avl.h"
 #include "heap.h"
+#include "TreeNode.h"
 using namespace std;
 
 const int MAX_LAYOUT_NODES = 512;
@@ -140,6 +141,7 @@ class LayoutEngine
 public:
 	LayoutEngine();
 	void computeLayout(AVLTree& tree, float centerX, float topY, float horizontalSpacing, float verticalSpacing);
+	void computeLayout(TreeNode* root, float centerX, float topY, float horizontalSpacing, float verticalSpacing);
 	int getNodeCount() const;
 	const NodeVisualLayout* getNodeAt(int index) const;
 	const NodeVisualLayout* findNodeById(int nodeId) const;
@@ -148,5 +150,7 @@ public:
 
 private:
 	void assignInorderPositions(AVLTree& tree, AVLNode* node, int parentId, int depth,
+		int& inorderCounter, float horizontalSpacing, float topY, float verticalSpacing, float radius);
+	void assignInorderPositionsTreeNode(TreeNode* node, int parentId, int depth,
 		int& inorderCounter, float horizontalSpacing, float topY, float verticalSpacing, float radius);
 };

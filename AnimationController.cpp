@@ -21,7 +21,7 @@ AnimationController::AnimationController()
 	currentEventIndex = 0;
 	totalEvents = 0;
 	eventTimer = 0.0f;
-	eventStepDuration = 0.32f;
+	eventStepDuration = 0.085f;
 	playbackSpeed = 1.0f;
 	tweenProgress = 1.0f;
 	paused = false;
@@ -355,7 +355,7 @@ void AnimationController::update(float dt, const EventLog& log)
 		}
 		else
 		{
-			tweenProgress += scaledDt * 2.2f;
+			tweenProgress += scaledDt * 3.5f;
 			if (tweenProgress > 1.0f) tweenProgress = 1.0f;
 		}
 
@@ -571,6 +571,12 @@ string AnimationController::formatEventDescription(const AVLTreeEvent* ev, const
 	{
 		return "ALERT! Room [" + to_string(ev->key) + "] BF=" + to_string(ev->result);
 	}
+	else if (ev->type == EVENT_HIGHLIGHT_SUBTREE)
+	{
+		string modeStr = (ev->mode == HIGHLIGHT_SKIPPED) ? "SKIPPED"
+			: ((ev->mode == HIGHLIGHT_RESULT) ? "RESULT" : "VISITED");
+		return "SUBTREE " + nodeLabel + " [" + modeStr + "]";
+	}
 	else if (ev->type == EVENT_DUPLICATE)
 	{
 		return "DUPLICATE key " + to_string(ev->key) + " rejected at " + nodeLabel;
@@ -580,4 +586,492 @@ string AnimationController::formatEventDescription(const AVLTreeEvent* ev, const
 		return "DONE (tree size = " + to_string(ev->newValue) + ")";
 	}
 	return "EVENT " + to_string(ev->type);
+}
+
+// ---------------------------------------------------------------------------
+// HeapAnimationController — Synchronised Tree + Array Step-by-Step Animator
+// ---------------------------------------------------------------------------
+HeapAnimationController::HeapAnimationController()
+{
+	for (int i = 0; i < MAX_LAYOUT_NODES; i++)
+	{
+		preValues[i] = 0;
+		postValues[i] = 0;
+		displayValues[i] = 0;
+	}
+	preTotalSize = 0;
+	preHeapSize = 0;
+	postTotalSize = 0;
+	postHeapSize = 0;
+	displayTotalSize = 0;
+	displayHeapSize = 0;
+
+	currentEventIndex = 0;
+	totalEvents = 0;
+	eventTimer = 0.0f;
+	eventStepDuration = 0.36f;
+	playbackSpeed = 1.0f;
+	swapTween01 = 1.0f;
+	paused = false;
+	active = false;
+
+	activeCompareA = -1;
+	activeCompareB = -1;
+	activeSwapA = -1;
+	activeSwapB = -1;
+	activeHeapifyIndex = -1;
+	activeExtractIndex = -1;
+	activeMarkSortedIndex = -1;
+	sortCompleteActive = false;
+}
+
+float HeapAnimationController::easeInOutCubic(float t) const
+{
+	if (t <= 0.0f) return 0.0f;
+	if (t >= 1.0f) return 1.0f;
+	if (t < 0.5f) return 4.0f * t * t * t;
+	float f = -2.0f * t + 2.0f;
+	return 1.0f - (f * f * f) * 0.5f;
+}
+
+void HeapAnimationController::capturePreOperationState(const MaxHeap& heap)
+{
+	int n = heap.getTotalSize();
+	if (n > MAX_LAYOUT_NODES) n = MAX_LAYOUT_NODES;
+	preTotalSize = n;
+	preHeapSize = (heap.getHeapSize() > n) ? n : heap.getHeapSize();
+	for (int i = 0; i < n; i++)
+	{
+		preValues[i] = heap.getValueAt(i);
+	}
+}
+
+void HeapAnimationController::snapToFinal(const MaxHeap& heap)
+{
+	int n = heap.getTotalSize();
+	if (n > MAX_LAYOUT_NODES) n = MAX_LAYOUT_NODES;
+	postTotalSize = n;
+	postHeapSize = (heap.getHeapSize() > n) ? n : heap.getHeapSize();
+	preTotalSize = n;
+	preHeapSize = postHeapSize;
+	displayTotalSize = n;
+	displayHeapSize = postHeapSize;
+	for (int i = 0; i < n; i++)
+	{
+		int v = heap.getValueAt(i);
+		preValues[i] = v;
+		postValues[i] = v;
+		displayValues[i] = v;
+	}
+
+	totalEvents = 0;
+	currentEventIndex = 0;
+	eventTimer = 0.0f;
+	swapTween01 = 1.0f;
+	active = false;
+	paused = false;
+
+	activeCompareA = -1;
+	activeCompareB = -1;
+	activeSwapA = -1;
+	activeSwapB = -1;
+	activeHeapifyIndex = -1;
+	activeExtractIndex = -1;
+	activeMarkSortedIndex = -1;
+	sortCompleteActive = false;
+}
+
+void HeapAnimationController::startOperationAnimation(const MaxHeap& postHeap, const HeapEventLog& log)
+{
+	int n = postHeap.getTotalSize();
+	if (n > MAX_LAYOUT_NODES) n = MAX_LAYOUT_NODES;
+	postTotalSize = n;
+	postHeapSize = (postHeap.getHeapSize() > n) ? n : postHeap.getHeapSize();
+	for (int i = 0; i < n; i++)
+	{
+		postValues[i] = postHeap.getValueAt(i);
+	}
+
+	totalEvents = log.getCount();
+	if (totalEvents <= 0 || (preTotalSize == 0 && postTotalSize == 0))
+	{
+		snapToFinal(postHeap);
+		return;
+	}
+
+	currentEventIndex = 0;
+	eventTimer = 0.0f;
+	swapTween01 = 0.0f;
+	paused = false;
+	active = true;
+	rebuildDisplayStateAt(0, log);
+}
+
+void HeapAnimationController::replay(const HeapEventLog& log)
+{
+	totalEvents = log.getCount();
+	if (totalEvents <= 0)
+	{
+		return;
+	}
+	currentEventIndex = 0;
+	eventTimer = 0.0f;
+	swapTween01 = 0.0f;
+	paused = false;
+	active = true;
+	rebuildDisplayStateAt(0, log);
+}
+
+void HeapAnimationController::rebuildDisplayStateAt(int eventIdx, const HeapEventLog& log)
+{
+	// Start from captured pre-operation state
+	displayTotalSize = preTotalSize;
+	displayHeapSize = preHeapSize;
+	for (int i = 0; i < preTotalSize; i++)
+	{
+		displayValues[i] = preValues[i];
+	}
+
+	activeCompareA = -1;
+	activeCompareB = -1;
+	activeSwapA = -1;
+	activeSwapB = -1;
+	activeHeapifyIndex = -1;
+	activeExtractIndex = -1;
+	activeMarkSortedIndex = -1;
+	sortCompleteActive = false;
+
+	int count = log.getCount();
+	if (count <= 0)
+	{
+		displayTotalSize = postTotalSize;
+		displayHeapSize = postHeapSize;
+		for (int i = 0; i < postTotalSize; i++)
+		{
+			displayValues[i] = postValues[i];
+		}
+		return;
+	}
+
+	if (eventIdx < 0) eventIdx = 0;
+	if (eventIdx >= count) eventIdx = count - 1;
+
+	// Apply events strictly BEFORE eventIdx to get state entering eventIdx,
+	// and apply non-swap events at eventIdx (for swaps, keep pre-swap values while tweening 0 -> 1!)
+	for (int i = 0; i <= eventIdx; i++)
+	{
+		const HeapEvent* ev = log.getEvent(i);
+		if (ev == nullptr) continue;
+
+		bool isCurrent = (i == eventIdx);
+
+		if (ev->type == HEAP_EVENT_INSERT)
+		{
+			if (ev->indexA >= 0 && displayTotalSize < MAX_LAYOUT_NODES)
+			{
+				for (int k = displayTotalSize; k > ev->indexA; k--)
+				{
+					displayValues[k] = displayValues[k - 1];
+				}
+				displayValues[ev->indexA] = ev->value;
+				displayTotalSize++;
+				if (ev->heapSize > 0) displayHeapSize = ev->heapSize;
+			}
+		}
+		else if (ev->type == HEAP_EVENT_SWAP)
+		{
+			if (isCurrent && active)
+			{
+				// Keep pre-swap values in displayValues so renderer tweens A -> B and B -> A!
+				activeSwapA = ev->indexA;
+				activeSwapB = ev->indexB;
+			}
+			else
+			{
+				if (ev->indexA >= 0 && ev->indexA < displayTotalSize &&
+					ev->indexB >= 0 && ev->indexB < displayTotalSize)
+				{
+					int tmp = displayValues[ev->indexA];
+					displayValues[ev->indexA] = displayValues[ev->indexB];
+					displayValues[ev->indexB] = tmp;
+				}
+				if (isCurrent)
+				{
+					activeSwapA = ev->indexA;
+					activeSwapB = ev->indexB;
+				}
+			}
+		}
+		else if (ev->type == HEAP_EVENT_SIZE_CHANGE)
+		{
+			if (ev->newSize >= 0 && ev->newSize <= displayTotalSize)
+			{
+				displayHeapSize = ev->newSize;
+			}
+		}
+		else if (ev->type == HEAP_EVENT_HEAPIFY_START)
+		{
+			activeHeapifyIndex = ev->indexA;
+		}
+		else if (ev->type == HEAP_EVENT_HEAPIFY_DONE)
+		{
+			if (!isCurrent) activeHeapifyIndex = -1;
+			else activeHeapifyIndex = ev->indexA;
+		}
+		else if (ev->type == HEAP_EVENT_COMPARE)
+		{
+			if (isCurrent)
+			{
+				activeCompareA = ev->indexA;
+				activeCompareB = ev->indexB;
+			}
+		}
+		else if (ev->type == HEAP_EVENT_EXTRACT_MAX)
+		{
+			if (isCurrent)
+			{
+				activeExtractIndex = ev->indexA;
+			}
+		}
+		else if (ev->type == HEAP_EVENT_MARK_SORTED)
+		{
+			if (isCurrent)
+			{
+				activeMarkSortedIndex = ev->indexA;
+			}
+		}
+		else if (ev->type == HEAP_EVENT_SORT_COMPLETE)
+		{
+			if (isCurrent)
+			{
+				sortCompleteActive = true;
+			}
+		}
+		else if (ev->type == HEAP_EVENT_DONE)
+		{
+			if (isCurrent)
+			{
+				displayTotalSize = postTotalSize;
+				displayHeapSize = postHeapSize;
+				for (int k = 0; k < postTotalSize; k++)
+				{
+					displayValues[k] = postValues[k];
+				}
+			}
+		}
+	}
+}
+
+void HeapAnimationController::update(float dt, const HeapEventLog& log)
+{
+	if (!active || paused || totalEvents <= 0)
+	{
+		return;
+	}
+
+	float stepDur = eventStepDuration;
+	const HeapEvent* curEv = log.getEvent(currentEventIndex);
+	if (curEv != nullptr)
+	{
+		if (curEv->type == HEAP_EVENT_SWAP) stepDur = eventStepDuration * 1.45f;
+		else if (curEv->type == HEAP_EVENT_HEAPIFY_START || curEv->type == HEAP_EVENT_HEAPIFY_DONE ||
+			curEv->type == HEAP_EVENT_SIZE_CHANGE)
+			stepDur = eventStepDuration * 0.55f;
+	}
+
+	eventTimer += dt * playbackSpeed;
+	float rawT = (stepDur > 0.001f) ? (eventTimer / stepDur) : 1.0f;
+	if (rawT > 1.0f) rawT = 1.0f;
+	swapTween01 = easeInOutCubic(rawT);
+
+	if (eventTimer >= stepDur)
+	{
+		eventTimer -= stepDur;
+		if (currentEventIndex + 1 < totalEvents)
+		{
+			currentEventIndex++;
+			swapTween01 = 0.0f;
+			rebuildDisplayStateAt(currentEventIndex, log);
+		}
+		else
+		{
+			active = false;
+			swapTween01 = 1.0f;
+			displayTotalSize = postTotalSize;
+			displayHeapSize = postHeapSize;
+			for (int i = 0; i < postTotalSize; i++)
+			{
+				displayValues[i] = postValues[i];
+			}
+			activeCompareA = -1;
+			activeCompareB = -1;
+			activeSwapA = -1;
+			activeSwapB = -1;
+			activeHeapifyIndex = -1;
+			activeExtractIndex = -1;
+			activeMarkSortedIndex = -1;
+		}
+	}
+}
+
+void HeapAnimationController::togglePause()
+{
+	paused = !paused;
+}
+
+void HeapAnimationController::setPaused(bool isPaused)
+{
+	paused = isPaused;
+}
+
+bool HeapAnimationController::isPaused() const
+{
+	return paused;
+}
+
+bool HeapAnimationController::isAnimating() const
+{
+	return active;
+}
+
+void HeapAnimationController::stepForward(const HeapEventLog& log)
+{
+	totalEvents = log.getCount();
+	if (totalEvents <= 0) return;
+	paused = true;
+	active = false;
+	if (currentEventIndex + 1 < totalEvents)
+	{
+		currentEventIndex++;
+	}
+	swapTween01 = 1.0f;
+	rebuildDisplayStateAt(currentEventIndex, log);
+}
+
+void HeapAnimationController::stepBackward(const HeapEventLog& log)
+{
+	totalEvents = log.getCount();
+	if (totalEvents <= 0) return;
+	paused = true;
+	active = false;
+	if (currentEventIndex > 0)
+	{
+		currentEventIndex--;
+	}
+	swapTween01 = 1.0f;
+	rebuildDisplayStateAt(currentEventIndex, log);
+}
+
+void HeapAnimationController::setScrubberProgress(float progress01, const HeapEventLog& log)
+{
+	totalEvents = log.getCount();
+	if (totalEvents <= 0) return;
+	if (progress01 < 0.0f) progress01 = 0.0f;
+	if (progress01 > 1.0f) progress01 = 1.0f;
+	paused = true;
+	active = false;
+	currentEventIndex = static_cast<int>(progress01 * static_cast<float>(totalEvents - 1) + 0.5f);
+	swapTween01 = 1.0f;
+	rebuildDisplayStateAt(currentEventIndex, log);
+}
+
+float HeapAnimationController::getScrubberProgress() const
+{
+	if (totalEvents <= 1) return 1.0f;
+	return static_cast<float>(currentEventIndex) / static_cast<float>(totalEvents - 1);
+}
+
+void HeapAnimationController::setPlaybackSpeed(float speed)
+{
+	if (speed < 0.25f) speed = 0.25f;
+	if (speed > 3.0f) speed = 3.0f;
+	playbackSpeed = speed;
+}
+
+float HeapAnimationController::getPlaybackSpeed() const
+{
+	return playbackSpeed;
+}
+
+int HeapAnimationController::getCurrentEventIndex() const
+{
+	return currentEventIndex;
+}
+
+int HeapAnimationController::getTotalEvents() const
+{
+	return totalEvents;
+}
+
+const int* HeapAnimationController::getDisplayValues() const
+{
+	return displayValues;
+}
+
+int HeapAnimationController::getDisplayTotalSize() const
+{
+	return displayTotalSize;
+}
+
+int HeapAnimationController::getDisplayHeapSize() const
+{
+	return displayHeapSize;
+}
+
+int HeapAnimationController::getActiveCompareA() const { return activeCompareA; }
+int HeapAnimationController::getActiveCompareB() const { return activeCompareB; }
+int HeapAnimationController::getActiveSwapA() const { return activeSwapA; }
+int HeapAnimationController::getActiveSwapB() const { return activeSwapB; }
+float HeapAnimationController::getSwapTween01() const { return swapTween01; }
+int HeapAnimationController::getActiveHeapifyIndex() const { return activeHeapifyIndex; }
+int HeapAnimationController::getActiveExtractIndex() const { return activeExtractIndex; }
+int HeapAnimationController::getActiveMarkSortedIndex() const { return activeMarkSortedIndex; }
+bool HeapAnimationController::isSortCompleteActive() const { return sortCompleteActive; }
+
+string HeapAnimationController::formatEventDescription(const HeapEvent* ev) const
+{
+	if (ev == nullptr)
+	{
+		return "";
+	}
+	switch (ev->type)
+	{
+	case HEAP_EVENT_BUILD:
+		return "HEAP_BUILD start parent [" + to_string(ev->indexA) + "] (n=" + to_string(ev->heapSize) + ")";
+	case HEAP_EVENT_COMPARE:
+	{
+		string op = (ev->result > 0) ? ">" : (ev->result < 0 ? "<" : "=");
+		return "COMPARE [" + to_string(ev->indexB) + "]=" + to_string(ev->prevValueB) +
+			" " + op + " [" + to_string(ev->indexA) + "]=" + to_string(ev->prevValueA);
+	}
+	case HEAP_EVENT_SWAP:
+	{
+		string why = "swap";
+		if (ev->reason == HEAP_SWAP_BUILD) why = "build";
+		else if (ev->reason == HEAP_SWAP_SIFT_DOWN) why = "siftDown";
+		else if (ev->reason == HEAP_SWAP_SIFT_UP) why = "siftUp";
+		else if (ev->reason == HEAP_SWAP_EXTRACT) why = "extract";
+		else if (ev->reason == HEAP_SWAP_MANUAL) why = "manual";
+		return "HEAP_SWAP [" + to_string(ev->indexA) + "]=" + to_string(ev->prevValueA) +
+			" <-> [" + to_string(ev->indexB) + "]=" + to_string(ev->prevValueB) + " (" + why + ")";
+	}
+	case HEAP_EVENT_HEAPIFY_START:
+		return "HEAPIFY_START at [" + to_string(ev->indexA) + "] (heapSize=" + to_string(ev->heapSize) + ")";
+	case HEAP_EVENT_HEAPIFY_DONE:
+		return "HEAPIFY_DONE at [" + to_string(ev->indexA) + "] (heapSize=" + to_string(ev->heapSize) + ")";
+	case HEAP_EVENT_EXTRACT_MAX:
+		return "EXTRACT_MAX val=" + to_string(ev->value) + " from root [0] (size=" + to_string(ev->heapSize) + ")";
+	case HEAP_EVENT_MARK_SORTED:
+		return "MARK_SORTED [" + to_string(ev->indexA) + "] = " + to_string(ev->value);
+	case HEAP_EVENT_SIZE_CHANGE:
+		return "HEAP_SIZE_CHANGE " + to_string(ev->oldSize) + " -> " + to_string(ev->newSize);
+	case HEAP_EVENT_INSERT:
+		return "INSERT val=" + to_string(ev->value) + " at [" + to_string(ev->indexA) + "]";
+	case HEAP_EVENT_SORT_COMPLETE:
+		return "HEAP_SORT_COMPLETE (" + to_string(ev->value) + " items sorted!)";
+	case HEAP_EVENT_DONE:
+		return "DONE (active heap = " + to_string(ev->heapSize) + ")";
+	default:
+		return "HEAP_EVENT " + to_string(ev->type);
+	}
 }

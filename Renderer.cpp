@@ -263,21 +263,29 @@ void Renderer::drawTree(sf::RenderWindow& window,
 	int hoveredNodeId,
 	bool isDraggingNode,
 	int draggedNodeId,
-	sf::Vector2f dragWorldPos)
+	sf::Vector2f dragWorldPos,
+	bool showAvlBadges,
+	bool showHintHighlight)
 {
 	int count = layout.getNodeCount();
 	int levelMode = 0;
 	int bossTargetKey = -999999;
 	int expectedPivotId = 0;
+	bool isAct1Or2 = false;
 	if (levelMgr != nullptr && levelMgr->getCurrentLevelDef() != nullptr)
 	{
 		levelMode = levelMgr->getCurrentLevelDef()->mode;
-		expectedPivotId = levelMgr->getExpectedPivotId();
-		if (levelMode == LEVEL_MODE_BOSS_OS)
+		isAct1Or2 = (levelMgr->isAct1Mode(levelMode) || levelMgr->isAct2Mode(levelMode));
+		if (showHintHighlight)
 		{
-			bossTargetKey = levelMgr->getCurrentTargetKey();
+			expectedPivotId = levelMgr->getExpectedPivotId();
+			if (levelMode == LEVEL_MODE_BOSS_OS)
+			{
+				bossTargetKey = levelMgr->getCurrentTargetKey();
+			}
 		}
 	}
+	bool avlVisualMode = showAvlBadges && !isAct1Or2;
 
 	// 1. Draw parent-child edges
 	for (int i = 0; i < count; i++)
@@ -301,7 +309,12 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		animator.getAnimatedPosition(node->id, x2, y2);
 
 		sf::Color edgeColor(145, 165, 220, 175);
-		if (animator.getActiveVisitNodeId() == node->id)
+		if (isAct1Or2 && levelMgr != nullptr &&
+			(levelMgr->isAct2NodeSkipped(node->id) || levelMgr->isAct2NodeSkipped(parent->id)))
+		{
+			edgeColor = sf::Color(95, 102, 118, 95);
+		}
+		else if (animator.getActiveVisitNodeId() == node->id)
 		{
 			edgeColor = sf::Color(80, 195, 255, 240);
 		}
@@ -344,11 +357,14 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		float r = node->radius;
 
 		int bf = node->balanceFactor;
-		bool isViolation = (bf < -1 || bf > 1);
+		bool isViolation = avlVisualMode && (bf < -1 || bf > 1);
 		bool isVisited = (animator.getActiveVisitNodeId() == node->id || animator.getActiveCompareNodeId() == node->id);
 		bool isRotatePivot = (animator.getActiveRotatePivotId() == node->id);
 		bool isBossTarget = (levelMode == LEVEL_MODE_BOSS_OS && node->key == bossTargetKey);
 		bool isTaggedUnbalanced = (levelMode == LEVEL_MODE_BADGES && levelMgr != nullptr && levelMgr->isUnbalancedNodeFound(node->id));
+		bool isAct12Skipped = (isAct1Or2 && levelMgr != nullptr && levelMgr->isAct2NodeSkipped(node->id));
+		bool isAct12Tagged = (isAct1Or2 && levelMgr != nullptr && levelMgr->isAct12NodeTagged(node->id));
+		bool isAct12Target = (isAct1Or2 && levelMgr != nullptr && levelMgr->isAct12TargetNode(node->id));
 		bool isSelected = (node->id == selectedNodeId);
 		bool isHovered = (node->id == hoveredNodeId);
 		bool isExpectedPivot = (expectedPivotId != 0 && node->id == expectedPivotId);
@@ -356,15 +372,41 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		int discIdx = 0; // balanced emerald
 		sf::Color outlineColor(75, 225, 135, 245);
 
-		if (isViolation)
+		if (avlVisualMode)
 		{
-			discIdx = 2; // violation crimson
-			outlineColor = sf::Color(245, 75, 85, 255);
+			if (isViolation)
+			{
+				discIdx = 2; // violation crimson
+				outlineColor = sf::Color(245, 75, 85, 255);
+			}
+			else if (levelMode != LEVEL_MODE_BADGES && (bf == 1 || bf == -1))
+			{
+				discIdx = 1; // warning amber/gold
+				outlineColor = sf::Color(245, 200, 65, 245);
+			}
 		}
-		else if (levelMode != LEVEL_MODE_BADGES && (bf == 1 || bf == -1))
+		else
 		{
-			discIdx = 1; // warning amber/gold
-			outlineColor = sf::Color(245, 200, 65, 245);
+			if (isAct12Skipped)
+			{
+				discIdx = 3;
+				outlineColor = sf::Color(115, 122, 140, 165);
+			}
+			else if (isAct12Tagged)
+			{
+				discIdx = 0;
+				outlineColor = sf::Color(90, 245, 150, 255);
+			}
+			else if (isAct12Target)
+			{
+				discIdx = 1;
+				outlineColor = sf::Color(255, 215, 0, 255);
+			}
+			else
+			{
+				discIdx = 3; // crisp vault blue for general BinaryTree / plain BST
+				outlineColor = sf::Color(125, 195, 255, 235);
+			}
 		}
 
 		if (isBossTarget)
@@ -467,7 +509,7 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		float discScale = (r * 2.0f) / 128.0f;
 		treeDiscSprite.setScale(discScale, discScale);
 		treeDiscSprite.setPosition(cx, cy);
-		treeDiscSprite.setColor(sf::Color::White);
+		treeDiscSprite.setColor(isAct12Skipped ? sf::Color(110, 115, 130, 155) : sf::Color::White);
 		window.draw(treeDiscSprite);
 
 		// Curved specular glass highlight crescent inside top-left of circle
@@ -544,8 +586,8 @@ void Renderer::drawTree(sf::RenderWindow& window,
 		textItem.setPosition(cx, cy - 2.0f);
 		window.draw(textItem);
 
-		// Draw Balance Factor Badge (curved, designed vault pill with status glow & accents)
-		if (count <= 80)
+		// Draw Balance Factor Badge (Act 3 / AVL ONLY — untouched!)
+		if (avlVisualMode && count <= 80)
 		{
 			string bfSign = (bf > 0) ? ("+" + to_string(bf)) : to_string(bf);
 			string sym = "OK";
@@ -683,6 +725,52 @@ void Renderer::drawTree(sf::RenderWindow& window,
 				cx, cy + r + 5.0f, GameFonts::scaleFont(10u),
 				sf::Color(190, 210, 245, 215), sf::Text::Regular, keyFontRef, true, false);
 		}
+		else if (!avlVisualMode && isAct1Or2 && levelMgr != nullptr && count <= 80)
+		{
+			// Act 1 / Act 2 contextual pill badge (SKIP / order # / height / TARGET)
+			string tagStr = "";
+			sf::Color tagFill(22, 92, 62, 235);
+			sf::Color tagOut(110, 248, 165, 245);
+			if (isAct12Skipped)
+			{
+				tagStr = "SKIP";
+				tagFill = sf::Color(55, 60, 76, 225);
+				tagOut = sf::Color(145, 152, 172, 210);
+			}
+			else if (isAct12Tagged)
+			{
+				if (levelMode == LEVEL_MODE_HEIGHT_DIAMETER)
+					tagStr = "H:" + to_string(node->height);
+				else if (levelMode == LEVEL_MODE_TRAVERSAL)
+					tagStr = "#" + to_string(levelMgr->getAct12NodeOrderTag(node->id));
+				else if (levelMode == LEVEL_MODE_LCA_PATH)
+					tagStr = "PATH #" + to_string(levelMgr->getAct12NodeOrderTag(node->id));
+				else
+					tagStr = "IN";
+			}
+			else if (isAct12Target)
+			{
+				tagStr = "TARGET";
+				tagFill = sf::Color(102, 74, 18, 240);
+				tagOut = sf::Color(255, 215, 75, 250);
+			}
+
+			if (!tagStr.empty())
+			{
+				unsigned int tCharSz = GameFonts::scaleFont(10u);
+				sf::Vector2f ts = GameFonts::measureGartuxText(tagStr, tCharSz, sf::Text::Bold, keyFontRef);
+				float bw = ts.x + 18.0f;
+				float bh = 20.0f;
+				float bx = cx - bw * 0.5f;
+				float by = cy - r - bh - 6.0f;
+				UIProcedural::buildRoundedRectangle(badgeBodyVA, bx, by, bw, bh, bh * 0.5f, tagFill, tagFill, 8);
+				window.draw(badgeBodyVA);
+				UIProcedural::buildRoundedRectangleOutline(badgeOutlineVA, bx, by, bw, bh, bh * 0.5f, 1.5f, tagOut, tagOut, 8);
+				window.draw(badgeOutlineVA);
+				GameFonts::drawGartuxText(window, tagStr, bx + bw * 0.5f, by + bh * 0.5f, tCharSz,
+					sf::Color::White, sf::Text::Bold, keyFontRef, true, true);
+			}
+		}
 	}
 }
 
@@ -690,7 +778,8 @@ void Renderer::drawHoverTooltip(sf::RenderWindow& window,
 	const sf::Font& font,
 	const NodeVisualLayout* hoveredNode,
 	sf::Vector2f screenMousePos,
-	sf::Vector2f windowSize)
+	sf::Vector2f windowSize,
+	bool showAvlBadges)
 {
 	if (hoveredNode == nullptr)
 	{
@@ -698,7 +787,7 @@ void Renderer::drawHoverTooltip(sf::RenderWindow& window,
 	}
 
 	float w = 290.0f;
-	float h = 148.0f;
+	float h = showAvlBadges ? 148.0f : 118.0f;
 	float x = screenMousePos.x + 20.0f;
 	float y = screenMousePos.y - 14.0f;
 	if (x + w > windowSize.x - 10.0f) x = screenMousePos.x - w - 16.0f;
@@ -733,26 +822,37 @@ void Renderer::drawHoverTooltip(sf::RenderWindow& window,
 		"Height: " + to_string(hoveredNode->height) + "   Depth: " + to_string(hoveredNode->depth),
 		x + 14.0f, y + 44.0f, bodySz, bodyCol, sf::Text::Regular, font);
 
-	GameFonts::drawGartuxText(window,
-		"Balance Factor: " + to_string(bf) + bfStatus,
-		x + 14.0f, y + 74.0f, bodySz, bodyCol, sf::Text::Regular, font);
+	if (showAvlBadges)
+	{
+		GameFonts::drawGartuxText(window,
+			"Balance Factor: " + to_string(bf) + bfStatus,
+			x + 14.0f, y + 74.0f, bodySz, bodyCol, sf::Text::Regular, font);
 
-	GameFonts::drawGartuxText(window,
-		"Subtree Size: " + to_string(hoveredNode->size),
-		x + 14.0f, y + 104.0f, bodySz, bodyCol, sf::Text::Regular, font);
+		GameFonts::drawGartuxText(window,
+			"Subtree Size: " + to_string(hoveredNode->size),
+			x + 14.0f, y + 104.0f, bodySz, bodyCol, sf::Text::Regular, font);
+	}
+	else
+	{
+		GameFonts::drawGartuxText(window,
+			"Subtree Size: " + to_string(hoveredNode->size),
+			x + 14.0f, y + 74.0f, bodySz, bodyCol, sf::Text::Regular, font);
+	}
 }
 
 static const unsigned int PANEL_BUTTON_FONT_SIZE = 18u;
 
-std::vector<PanelButtonRect> Renderer::computePanelButtons(const LevelManager& levelMgr,
+void Renderer::computePanelButtons(const LevelManager& levelMgr,
 	const sf::Font& font,
 	int selectedNodeId,
 	float panelX,
 	float panelY,
 	float panelW,
-	float panelH) const
+	float panelH,
+	PanelButtonRect outButtons[MAX_PANEL_BUTTONS],
+	int& outCount) const
 {
-	std::vector<PanelButtonRect> buttons;
+	outCount = 0;
 	const LevelDefinition* def = levelMgr.getCurrentLevelDef();
 	int mode = (def != nullptr) ? def->mode : LEVEL_MODE_BADGES;
 
@@ -773,8 +873,8 @@ std::vector<PanelButtonRect> Renderer::computePanelButtons(const LevelManager& l
 				selNode = cur;
 				break;
 			}
-			if (cur->left != nullptr && top < 127) stack[top++] = cur->left;
-			if (cur->right != nullptr && top < 127) stack[top++] = cur->right;
+			if (cur->left != nullptr && top < 127) stack[top++] = cur->leftAVL();
+			if (cur->right != nullptr && top < 127) stack[top++] = cur->rightAVL();
 		}
 	}
 
@@ -789,11 +889,13 @@ std::vector<PanelButtonRect> Renderer::computePanelButtons(const LevelManager& l
 	// Build exact per-mode button list (unchanged set and enable/disable logic)
 	auto appendEntry = [&](int actId, const string& lbl, bool en)
 	{
+		if (outCount >= MAX_PANEL_BUTTONS) return;
 		PanelButtonRect r;
 		r.actionId = actId;
 		r.label = lbl;
 		r.enabled = en;
-		buttons.push_back(r);
+		outButtons[outCount] = r;
+		outCount++;
 	};
 
 	if (levelMgr.isHeapMode(mode))
@@ -815,6 +917,62 @@ std::vector<PanelButtonRect> Renderer::computePanelButtons(const LevelManager& l
 		appendEntry(PANEL_ACT_REPLAY,       "Replay",         hasHeap && heap->getEventLog().getCount() > 0);
 		appendEntry(PANEL_ACT_RESET,        "Reset Level",    true);
 		appendEntry(PANEL_ACT_BACK_TO_MAP,  "Back to Map",    true);
+	}
+	else if (levelMgr.isAct1Mode(mode))
+	{
+		if (mode == LEVEL_MODE_TRAVERSAL)
+		{
+			appendEntry(PANEL_ACT_ACT1_AUTO,    "Auto-Step",     true);
+			appendEntry(PANEL_ACT_ACT1_PREVIEW, "Preview Route", true);
+		}
+		else if (mode == LEVEL_MODE_RECONSTRUCT)
+		{
+			appendEntry(PANEL_ACT_BUILD_PRE_IN,  "Build Pre+In",  true);
+			appendEntry(PANEL_ACT_BUILD_POST_IN, "Build Post+In", true);
+		}
+		else if (mode == LEVEL_MODE_HEIGHT_DIAMETER)
+		{
+			appendEntry(PANEL_ACT_ACT1_AUTO,   "Auto-Step",       !levelMgr.isAct1HeightsDone());
+			appendEntry(PANEL_ACT_REPORT_DIAM, "Report Diameter", true);
+		}
+		else if (mode == LEVEL_MODE_LCA_PATH)
+		{
+			appendEntry(PANEL_ACT_ACT1_AUTO, "Auto-Step", true);
+		}
+		else if (mode == LEVEL_MODE_MIRROR)
+		{
+			appendEntry(PANEL_ACT_AUTO_MIRROR, "Auto Mirror", true);
+		}
+		appendEntry(PANEL_ACT_UNDO,        "Undo",        levelMgr.canUndo());
+		appendEntry(PANEL_ACT_REPLAY,      "Replay",      levelMgr.getActiveTreeLog().getCount() > 0);
+		appendEntry(PANEL_ACT_RESET,       "Reset Level", true);
+		appendEntry(PANEL_ACT_BACK_TO_MAP, "Back to Map", true);
+	}
+	else if (levelMgr.isAct2Mode(mode))
+	{
+		if (mode == LEVEL_MODE_BST_SEARCH || mode == LEVEL_MODE_BST_BOSS)
+		{
+			appendEntry(PANEL_ACT_ACT2_AUTO, "Auto-Step", true);
+		}
+		else if (mode == LEVEL_MODE_BST_INSERT)
+		{
+			appendEntry(PANEL_ACT_ACT2_AUTO,  "Auto-Step",        true);
+			appendEntry(PANEL_ACT_REJECT_DUP, "Reject Duplicate", true);
+		}
+		else if (mode == LEVEL_MODE_BST_DELETE)
+		{
+			appendEntry(PANEL_ACT_DEL_LEAF, "Case: Leaf",       true);
+			appendEntry(PANEL_ACT_DEL_ONE,  "Case: 1 Child",    true);
+			appendEntry(PANEL_ACT_DEL_TWO,  "Case: 2 Children", true);
+		}
+		else if (mode == LEVEL_MODE_BST_RANGE)
+		{
+			appendEntry(PANEL_ACT_RUN_RANGE, "Run Range Query", true);
+		}
+		appendEntry(PANEL_ACT_UNDO,        "Undo",        levelMgr.canUndo());
+		appendEntry(PANEL_ACT_REPLAY,      "Replay",      levelMgr.getActiveTreeLog().getCount() > 0);
+		appendEntry(PANEL_ACT_RESET,       "Reset Level", true);
+		appendEntry(PANEL_ACT_BACK_TO_MAP, "Back to Map", true);
 	}
 	else
 	{
@@ -846,9 +1004,9 @@ std::vector<PanelButtonRect> Renderer::computePanelButtons(const LevelManager& l
 
 	// Measure the widest label in this mode to define a uniform column width with generous padding
 	float maxLabelW = 0.0f;
-	for (size_t i = 0; i < buttons.size(); i++)
+	for (int i = 0; i < outCount; i++)
 	{
-		float lw = GameFonts::measureGartuxText(buttons[i].label, PANEL_BUTTON_FONT_SIZE, sf::Text::Bold, font).x;
+		float lw = GameFonts::measureGartuxText(outButtons[i].label, PANEL_BUTTON_FONT_SIZE, sf::Text::Bold, font).x;
 		if (lw > maxLabelW) maxLabelW = lw;
 	}
 
@@ -861,7 +1019,7 @@ std::vector<PanelButtonRect> Renderer::computePanelButtons(const LevelManager& l
 
 	float startY = (mode == LEVEL_MODE_ENDLESS) ? (panelY + 158.0f) : (panelY + 146.0f);
 	float bottomPad = 12.0f;
-	int stackedCount = static_cast<int>(buttons.size()) - 1; // all except Back to Map
+	int stackedCount = outCount - 1; // all except Back to Map
 	float btnH = (stackedCount >= 8) ? 43.0f : 46.0f;
 	float gap = (stackedCount >= 8) ? 7.0f : 10.0f;
 
@@ -883,24 +1041,22 @@ std::vector<PanelButtonRect> Renderer::computePanelButtons(const LevelManager& l
 	float y = startY;
 	for (int i = 0; i < stackedCount; i++)
 	{
-		buttons[i].x = x;
-		buttons[i].y = y;
-		buttons[i].w = colW;
-		buttons[i].h = btnH;
+		outButtons[i].x = x;
+		outButtons[i].y = y;
+		outButtons[i].w = colW;
+		outButtons[i].h = btnH;
 		y += btnH + gap;
 	}
 
 	// Bottom Back to Map button aligned to the same vertical column
-	if (!buttons.empty())
+	if (outCount > 0)
 	{
-		PanelButtonRect& backBtn = buttons.back();
+		PanelButtonRect& backBtn = outButtons[outCount - 1];
 		backBtn.x = x;
 		backBtn.y = backY;
 		backBtn.w = colW;
 		backBtn.h = backBtnH;
 	}
-
-	return buttons;
 }
 
 void Renderer::drawOperationPanel(sf::RenderWindow& window,
@@ -912,7 +1068,8 @@ void Renderer::drawOperationPanel(sf::RenderWindow& window,
 	float panelX,
 	float panelY,
 	float panelW,
-	float panelH)
+	float panelH,
+	bool showHintInfo)
 {
 	sf::RectangleShape panel(sf::Vector2f(panelW, panelH));
 	panel.setPosition(panelX, panelY);
@@ -965,7 +1122,7 @@ void Renderer::drawOperationPanel(sf::RenderWindow& window,
 		string infoStr = "Stage: " + to_string(levelMgr.getCurrentStage() + 1) + " / " +
 			to_string(levelMgr.getTotalStages()) +
 			"\n" + selLine +
-			"\n1) Click gold-ring pivot\n2) Click Rotate Left/Right";
+			"\n1) Click unbalanced pivot\n2) Click Rotate Left/Right";
 		GameFonts::drawGartuxText(window, infoStr, panelX + 14.0f, panelY + 40.0f,
 			GameFonts::scaleFont(13u), sf::Color(210, 222, 248), sf::Text::Regular, font);
 	}
@@ -994,12 +1151,15 @@ void Renderer::drawOperationPanel(sf::RenderWindow& window,
 	}
 	else if (mode == LEVEL_MODE_BOSS_OS)
 	{
-		int nextKey = levelMgr.getBossNextExpectedNodeKey();
 		string infoStr = "Target k: #" + to_string(levelMgr.getCurrentKMostValuable()) + " most valuable" +
 			"\nSmallest idx: " + to_string(levelMgr.getCurrentTargetSmallestIndex()) +
-			" of " + to_string(levelMgr.getBossTotalSize()) +
-			"\nNext node key: " + (nextKey != 0 ? to_string(nextKey) : "DONE") +
-			"\n" + selLine;
+			" of " + to_string(levelMgr.getBossTotalSize());
+		if (showHintInfo)
+		{
+			int nextKey = levelMgr.getBossNextExpectedNodeKey();
+			infoStr += "\nHint next key: " + (nextKey != 0 ? to_string(nextKey) : "DONE");
+		}
+		infoStr += "\n" + selLine;
 		GameFonts::drawGartuxText(window, infoStr, panelX + 14.0f, panelY + 40.0f,
 			GameFonts::scaleFont(13u), sf::Color(210, 222, 248), sf::Text::Regular, font);
 	}
@@ -1063,17 +1223,25 @@ void Renderer::drawOperationPanel(sf::RenderWindow& window,
 			panelX + 14.0f, panelY + 38.0f, GameFonts::scaleFont(12u),
 			valid ? sf::Color(150, 240, 195) : sf::Color(255, 200, 150), sf::Text::Regular, font);
 	}
+	else if (levelMgr.isAct1Mode(mode) || levelMgr.isAct2Mode(mode))
+	{
+		string summary = levelMgr.getAct12PanelSummary();
+		GameFonts::drawGartuxText(window, summary,
+			panelX + 14.0f, panelY + 38.0f, GameFonts::scaleFont(12u),
+			sf::Color(210, 222, 248), sf::Text::Regular, font);
+	}
 
 	// Draw shared vertical operation buttons — glassmorphic pill-rounded with GartuxGrid font
-	std::vector<PanelButtonRect> buttons = computePanelButtons(
-		levelMgr, font, selectedNodeId, panelX, panelY, panelW, panelH);
+	PanelButtonRect buttons[MAX_PANEL_BUTTONS];
+	int buttonCount = 0;
+	computePanelButtons(levelMgr, font, selectedNodeId, panelX, panelY, panelW, panelH, buttons, buttonCount);
 
 	const sf::Font* btnSmallFont = GameFonts::gartuxGridFont();
 	const sf::Font& btnFontRef = (btnSmallFont != nullptr) ? *btnSmallFont : infoFont;
 	sf::Text btnTxt;
 	btnTxt.setFont(btnFontRef);
 
-	for (size_t i = 0; i < buttons.size(); i++)
+	for (int i = 0; i < buttonCount; i++)
 	{
 		const PanelButtonRect& b = buttons[i];
 		bool hov = (b.enabled && hoveredActionId == b.actionId);
