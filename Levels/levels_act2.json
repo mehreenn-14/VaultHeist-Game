@@ -1,0 +1,69 @@
+{
+  "levels": [
+    {
+      "id": 6,
+      "code": "2.1",
+      "mode": 17,
+      "seed": 2101,
+      "name": "2.1 - Search Heist",
+      "objective": "Search for target loot rooms in the BST! Navigate left or right at each room; alarm counts comparisons.",
+      "hint": "Smaller keys go left, larger go right. Reach the target in minimal comparisons to conserve the alarm.",
+      "stages": [
+        [ 50, 30, 70, 15, 35, 65, 85 ]
+      ],
+      "queries": [ 35, 85, 15 ]
+    },
+    {
+      "id": 7,
+      "code": "2.2",
+      "mode": 18,
+      "seed": 2202,
+      "name": "2.2 - Stash Loot",
+      "objective": "Stash incoming treasure keys into the BST! Follow the sorted path until the new room appears at the correct leaf position. Duplicates are rejected!",
+      "hint": "Smaller keys branch left, larger branch right. Click Reject Duplicate when an incoming key already exists.",
+      "stages": [
+        [ 50, 25, 75 ]
+      ],
+      "queries": [ 15, 35, 65, 85, 25 ]
+    },
+    {
+      "id": 8,
+      "code": "2.3",
+      "mode": 19,
+      "seed": 2303,
+      "name": "2.3 - Steal and Collapse",
+      "objective": "Delete target rooms! Pick the deletion case (Leaf, One Child, or Two Children) to watch the animated collapse & successor swap.",
+      "hint": "Leaf: unlink. One child: bypass to child. Two children: swap with inorder successor (min of right subtree), then unlink.",
+      "stages": [
+        [ 50, 30, 70, 20, 40, 60, 80, 35 ]
+      ],
+      "queries": [ 20, 40, 50 ]
+    },
+    {
+      "id": 9,
+      "code": "2.4",
+      "mode": 20,
+      "seed": 2404,
+      "name": "2.4 - Range Raid",
+      "objective": "Raid all rooms in range [20, 65]! Skipped subtrees outside the range are greyed out; score rewards pruning.",
+      "hint": "Click every room whose key is between 20 and 65 inclusive without touching greyed-out pruned rooms (or click Run Range Query).",
+      "stages": [
+        [ 50, 25, 75, 10, 35, 60, 90, 20, 65 ]
+      ],
+      "queries": [ 20, 65 ]
+    },
+    {
+      "id": 17,
+      "code": "2.5",
+      "mode": 21,
+      "seed": 2505,
+      "name": "2.5 - Boss: The Lazy Architect",
+      "objective": "Deliveries arrived in sorted order, turning the BST into a height-n corridor! Search for target 70 before the shrinking alarm fills.",
+      "hint": "A skewed BST degrades to O(n) height! Navigate down the right-leaning corridor to see why AVL balancing is essential.",
+      "stages": [
+        [ 10, 20, 30, 40, 50, 60, 70 ]
+      ],
+      "queries": [ 70 ]
+    }
+  ]
+}
