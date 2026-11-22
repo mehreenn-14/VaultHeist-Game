@@ -1,24 +1,36 @@
-#pragma once
+#pragma once 
+#include "nodearray.h"
+#include "EventLog.h"
 
-struct TreeNode
+class TreeNode
 {
+public:
 	int id;
 	int key;
 	TreeNode* left;
 	TreeNode* right;
 	TreeNode* parent;
-	int height;//height of the node in the tree - so we dont have to recalculate each time
-	int size; //no.of rooms in subtree including the current room
 
-	TreeNode(int newId, int newKey)
-	{
-		id = newId;
-		key = newKey;
-		left = nullptr;
-		right = nullptr;
-		parent = nullptr;
-		height = 1;
-		size = 1;
-	}
+	TreeNode(int ID, int val);
+	virtual ~TreeNode() = default;
+	static int countnodes(TreeNode* root);
 
+	static void preorder_recursive(TreeNode* root, Nodearray& result, EventLog* log = nullptr);
+	static void postorder_recursive(TreeNode* root, Nodearray& result, EventLog* log = nullptr);
+	static void inorder_recursive(TreeNode* root, Nodearray& result, EventLog* log = nullptr);
+	static void preorder_iterative(TreeNode* root, Nodearray& result, EventLog* log = nullptr);
+	static void inorder_iterative(TreeNode* root, Nodearray& result, EventLog* log = nullptr);
+	static void postorder_iterative(TreeNode* root, Nodearray& result, EventLog* log = nullptr);
+
+	static void levelorder(TreeNode* root, Nodearray& result, EventLog* log = nullptr);
+	static void levelorder_recursive(TreeNode* root, Nodearray& result, EventLog* log = nullptr);
+	static int height(TreeNode* node);
+	static int diameter(TreeNode* node);
+	static void mirror(TreeNode* root, EventLog* log = nullptr);
+	static bool isSameTree(TreeNode* a, TreeNode* b);
+	static bool isSymmetric(TreeNode* root);
+	static bool isSymmetric(TreeNode* a, TreeNode* b);
 };
+
+void deleteTree(TreeNode* root);
+
