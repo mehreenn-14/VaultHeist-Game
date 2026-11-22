@@ -19,7 +19,7 @@
       "mode": 2,
       "seed": 3202,
       "name": "3.2 - Single Rotations",
-      "objective": "Select the gold-ringed unbalanced pivot room and click Rotate Right (LL) or Rotate Left (RR).",
+      "objective": "Select the unbalanced pivot room and click Rotate Right (LL) or Rotate Left (RR).",
       "hint": "LL (BF +2, left child BF >= 0) -> Rotate Right. RR (BF -2, right child BF <= 0) -> Rotate Left.",
       "stages": [
         [ 60, 40, 80, 30, 20 ],
