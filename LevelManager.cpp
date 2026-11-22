@@ -290,7 +290,7 @@ LevelManager::LevelManager()
 	{
 		loadDefaultAct4Levels();
 	}
-	scoreSystem.loadLeaderboard("leaderboard.dat");
+	scoreSystem.loadLeaderboard("leaderboard.txt");
 }
 
 void LevelManager::setTreeMutatedCallbacks(TreeMutationCallback willMutateCb, TreeMutationCallback didMutateCb, void* userData)
@@ -2987,7 +2987,7 @@ void LevelManager::saveEndlessRunToLeaderboard()
 	if (sec > 0 || endlessOpsCompleted > 0)
 	{
 		scoreSystem.addLeaderboardEntry("AGENT_AVL", sec, endlessOpsCompleted, finalScore, def->seed);
-		scoreSystem.saveLeaderboard("leaderboard.dat");
+		scoreSystem.saveLeaderboard("leaderboard.txt");
 		endlessRunSaved = true;
 	}
 }

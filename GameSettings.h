@@ -40,7 +40,7 @@ struct GameSettings
 		if (defaultAnimSpeed > 3.0f) defaultAnimSpeed = 3.0f;
 	}
 
-	void load(const char* fileName = "settings.dat")
+	void load(const char* fileName = "settings.txt")
 	{
 		std::ifstream in(fileName);
 		if (!in.is_open()) return;
@@ -58,7 +58,7 @@ struct GameSettings
 		clampValues();
 	}
 
-	void save(const char* fileName = "settings.dat")
+	void save(const char* fileName = "settings.txt")
 	{
 		clampValues();
 		std::ofstream out(fileName);
