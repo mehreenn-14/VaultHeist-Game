@@ -9,13 +9,12 @@
 #include "ScoreSystem.h"
 #include "LevelManager.h"
 #include "AnimationController.h"
-using namespace std;
 
 int totalChecks = 0;
 int passedChecks = 0;
 int failedChecks = 0;
 
-void check(bool condition, const string& testName)
+void check(bool condition, const std::string& testName)
 {
 	totalChecks++;
 	if (condition)
@@ -25,7 +24,7 @@ void check(bool condition, const string& testName)
 	else
 	{
 		failedChecks++;
-		cout << "[FAIL] " << testName << endl;
+		std::cout << "[FAIL] " << testName << std::endl;
 	}
 }
 
@@ -91,7 +90,7 @@ int refRank(const int* arr, int count, int key)
 
 void testRotations()
 {
-	cout << "--- Testing AVL Rotation Cases (LL, RR, LR, RL) ---" << endl;
+	std::cout << "--- Testing AVL Rotation Cases (LL, RR, LR, RL) ---" << std::endl;
 
 	// LL case: insert 30, 20, 10
 	AVLTree* llTree = new AVLTree();
@@ -125,7 +124,6 @@ void testRotations()
 	check(lrTree->getLastRotation() == LR, "LR rotation triggered");
 	check(lrTree->rotationName(lrTree->getLastRotation()) == "LR", "rotationName LR");
 	check(lrTree->getRotationCount() == 1, "LR counts as 1 rebalance rotation");
-	// Verify both child rotation and pivot rotation events were logged for LR
 	int lrRotateEvents = 0;
 	for (int i = 0; i < lrTree->getEventLog().getCount(); i++)
 	{
@@ -159,11 +157,9 @@ void testRotations()
 
 void testDeletionsAndStepCounting()
 {
-	cout << "--- Testing Deletions (Leaf, 1-Child, 2-Child, Heavy Child BF=0, Missing Key) ---" << endl;
+	std::cout << "--- Testing Deletions (Leaf, 1-Left, 1-Right, 2-Child, Heavy Child BF=0, Cascading, Missing) ---" << std::endl;
 
 	// Heavy child balance factor 0 on delete:
-	// Root 20, left 10 (children 5, 15), right 30.
-	// Deleting 30 makes root 20 have BF = +2 while its left child 10 has BF = 0 -> single LL rotation!
 	AVLTree* bfZeroTree = new AVLTree();
 	bfZeroTree->insert(20);
 	bfZeroTree->insert(10);
@@ -196,7 +192,7 @@ void testDeletionsAndStepCounting()
 	check(bfZeroTree->isValid(), "Tree valid after removing missing key");
 	delete bfZeroTree;
 
-	// Leaf, one-child, two-child, root deletion, and step counting
+	// Leaf, one-right-child, one-left-child, two-child, root deletion, and step counting
 	AVLTree* delTree = new AVLTree();
 	delTree->resetStepCount();
 	delTree->insert(50);
@@ -211,8 +207,6 @@ void testDeletionsAndStepCounting()
 	delTree->insert(80);
 	check(delTree->isValid(), "7-node tree valid");
 
-	// Two-child root deletion (50 replaced by inorder successor 60):
-	// Visits root (50) -> 1 step, then successor search visits 70 and 60 -> 2 steps. Total = 3 steps!
 	int rootIdBefore = delTree->getRoot()->id;
 	delTree->resetStepCount();
 	check(delTree->remove(50) == true, "Two-child remove(50) returns true");
@@ -228,19 +222,31 @@ void testDeletionsAndStepCounting()
 	check(visitEventsInDel == 3, "Two-child delete logs all 3 EVENT_VISIT events (root + successor search path)");
 	check(delTree->isValid(), "Tree valid after two-child root delete");
 
-	// One-child delete (70 now has only right child 80)
-	check(delTree->remove(70) == true, "One-child remove(70) returns true");
-	check(delTree->isValid() && delTree->getSize(delTree->getRoot()) == 5, "One-child delete valid");
+	// One-right-child delete (70 now has only right child 80)
+	check(delTree->remove(70) == true, "One-right-child remove(70) returns true");
+	check(delTree->isValid() && delTree->getSize(delTree->getRoot()) == 5, "One-right-child delete valid");
 
-	// Leaf delete (20)
-	check(delTree->remove(20) == true, "Leaf remove(20) returns true");
-	check(delTree->isValid() && delTree->getSize(delTree->getRoot()) == 4, "Leaf delete valid");
+	// Leaf delete (40) so 30 has only left child 20, then test one-left-child delete (30)
+	check(delTree->remove(40) == true, "Leaf remove(40) returns true");
+	check(delTree->remove(30) == true, "One-left-child remove(30) returns true");
+	check(delTree->isValid() && delTree->getSize(delTree->getRoot()) == 3, "One-left-child delete valid");
 	delete delTree;
+
+	// Cascading multi-rotation deletion test (Fibonacci AVL tree of 12 nodes where 1 delete triggers 2 rotations)
+	AVLTree* cascTree = new AVLTree();
+	int fibKeys[12] = { 8, 5, 11, 3, 7, 10, 12, 2, 4, 6, 9, 1 };
+	for (int i = 0; i < 12; i++) cascTree->insert(fibKeys[i]);
+	check(cascTree->isValid() && cascTree->getSize(cascTree->getRoot()) == 12, "12-node Fibonacci AVL tree valid");
+	int rotsBefore = cascTree->getRotationCount();
+	check(cascTree->remove(12) == true, "Single remove(12) on Fibonacci AVL tree succeeds");
+	check(cascTree->getRotationCount() - rotsBefore == 2 && cascTree->isValid() && cascTree->isBalanced(),
+		"Single remove(12) triggers 2 cascading rotations and leaves tree valid and balanced");
+	delete cascTree;
 }
 
 void testDuplicates()
 {
-	cout << "--- Testing Duplicate Rejection ---" << endl;
+	std::cout << "--- Testing Duplicate Rejection ---" << std::endl;
 	AVLTree* tree = new AVLTree();
 	check(tree->insert(40) == true, "First insert 40 returns true");
 	check(tree->insert(20) == true, "First insert 20 returns true");
@@ -262,7 +268,7 @@ void testDuplicates()
 
 void testOrderStatisticsAndStress()
 {
-	cout << "--- Testing Order Statistics (kth, rank, countInRange) & Validator Stress ---" << endl;
+	std::cout << "--- Testing Order Statistics (kth, rank, countInRange) & Validator Stress ---" << std::endl;
 
 	// 1. Ascending input (1..100)
 	AVLTree* ascTree = new AVLTree();
@@ -294,7 +300,7 @@ void testOrderStatisticsAndStress()
 	AVLTree* randTree = new AVLTree();
 	int refArr[200];
 	int refCount = 0;
-	srand(42);
+	std::srand(42);
 
 	bool allValid = true;
 	bool allOrderStatsMatch = true;
@@ -302,7 +308,7 @@ void testOrderStatisticsAndStress()
 
 	for (int step = 0; step < 150; step++)
 	{
-		int val = (rand() % 80) + 1;
+		int val = (std::rand() % 80) + 1;
 		if (step % 3 != 2 || refCount == 0)
 		{
 			int prevCount = refCount;
@@ -314,9 +320,13 @@ void testOrderStatisticsAndStress()
 		}
 		else
 		{
-			int delVal = (rand() % 2 == 0) ? refArr[rand() % refCount] : ((rand() % 80) + 1);
+			int delVal = (std::rand() % 2 == 0) ? refArr[std::rand() % refCount] : ((std::rand() % 80) + 1);
+			int prevCount = refCount;
 			refCount = removeFromSortedRef(refArr, refCount, delVal);
-			randTree->remove(delVal);
+			bool expectedRemoved = (refCount < prevCount);
+			bool actualRemoved = randTree->remove(delVal);
+			if (actualRemoved != expectedRemoved)
+				allValid = false;
 		}
 
 		if (randTree->getEventLog().getDroppedCount() != 0)
@@ -329,7 +339,7 @@ void testOrderStatisticsAndStress()
 		}
 
 		// Verify kth for every 1..refCount and out of bounds
-		if (randTree->kth(0) != nullptr || randTree->kth(refCount + 1) != nullptr)
+		if (randTree->kth(0) != nullptr || randTree->kth(-1) != nullptr || randTree->kth(refCount + 1) != nullptr)
 			allOrderStatsMatch = false;
 
 		for (int k = 1; k <= refCount; k++)
@@ -342,8 +352,8 @@ void testOrderStatisticsAndStress()
 			}
 		}
 
-		// Verify rank for sample keys
-		for (int q = 0; q <= 85; q += 5)
+		// Dense rank verification for every integer 0..85 (present keys, missing gaps, < min, > max)
+		for (int q = 0; q <= 85; q++)
 		{
 			if (randTree->rank(q) != refRank(refArr, refCount, q))
 			{
@@ -354,7 +364,7 @@ void testOrderStatisticsAndStress()
 	}
 
 	check(allValid, "Random inserts/deletes maintain isValid() and size after every operation");
-	check(allOrderStatsMatch, "kth and rank match sorted reference array after every operation");
+	check(allOrderStatsMatch, "kth and dense rank(0..85) match sorted reference array after every operation");
 	check(noEventsDropped, "EventLog never drops events across 150+ operations");
 	check(ascTree->countInRange(25, 75) == 51, "countInRange(25, 75) on 1..100 equals 51");
 	int rangeLogCnt = ascTree->getEventLog().getCount();
@@ -373,7 +383,7 @@ void testOrderStatisticsAndStress()
 
 void testValidatorDetectsCorruptions()
 {
-	cout << "--- Testing Validator Rejection of Corrupted Trees ---" << endl;
+	std::cout << "--- Testing Validator Rejection of Corrupted Trees ---" << std::endl;
 	AVLTree* tree = new AVLTree();
 	tree->insert(50);
 	tree->insert(30);
@@ -414,7 +424,7 @@ void testValidatorDetectsCorruptions()
 
 void testSaveLoadAndSnapshotUndo()
 {
-	cout << "--- Testing Save/Load Round-Trip, Failed Load Safety, and Snapshot Undo ---" << endl;
+	std::cout << "--- Testing Save/Load Round-Trip, Failed Load Safety, and Snapshot Undo ---" << std::endl;
 	SaveManager saveMgr;
 	AVLTree* tree = new AVLTree();
 	int keys[7] = { 50, 30, 70, 20, 40, 60, 80 };
@@ -439,8 +449,14 @@ void testSaveLoadAndSnapshotUndo()
 	check(tree->isValid() && tree->getSize(tree->getRoot()) == 7 && tree->getRoot()->key == 50,
 		"Live tree untouched after failed restoreSnapshot calls");
 
+	// Unchecked snapshot restore for Level 3.3 / Sandbox manual-rotation states
+	check(saveMgr.restoreSnapshotUnchecked(*tree, "50 30 10 # # # #"), "restoreSnapshotUnchecked accepts unbalanced structural BST");
+	check(tree->getSize(tree->getRoot()) == 3 && !tree->isBalanced(), "Unchecked snapshot restored 3-node unbalanced tree");
+	check(!saveMgr.restoreSnapshotUnchecked(*tree, "50 90 # # 70 # #"), "restoreSnapshotUnchecked still rejects non-BST ordering violation");
+	check(saveMgr.restoreSnapshot(*tree, snapBuf), "Restored back to 7-node balanced tree");
+
 	// File save/load round trip
-	const char* testTreeFile = "test_tree_save.dat";
+	const char* testTreeFile = "test_tree_save.txt";
 	check(saveMgr.saveTree(testTreeFile, *tree), "saveTree succeeds");
 
 	AVLTree* loadedTree = new AVLTree();
@@ -449,35 +465,41 @@ void testSaveLoadAndSnapshotUndo()
 		loadedTree->getRoot()->key == 50, "Loaded tree matches saved tree and is valid");
 
 	// Failed file load leaves live tree untouched
-	const char* badTreeFile = "test_bad_tree.dat";
+	const char* badTreeFile = "test_bad_tree.txt";
 	{
-		fstream badOut;
-		badOut.open(badTreeFile, ios::out | ios::trunc);
-		badOut << "50 30 10 # # # #" << endl;
+		std::fstream badOut;
+		badOut.open(badTreeFile, std::ios::out | std::ios::trunc);
+		badOut << "50 30 10 # # # #" << std::endl;
 		badOut.close();
 	}
 	check(!saveMgr.loadTree(badTreeFile, *loadedTree), "loadTree rejects unbalanced tree file");
 	check(loadedTree->isValid() && loadedTree->getSize(loadedTree->getRoot()) == 7 &&
 		loadedTree->getRoot()->key == 50, "Live tree untouched after failed loadTree");
 
-	// Full GameSaveData save/load round trip
-	const char* testGameFile = "test_game_save.dat";
+	// Full GameSaveData save/load round trip (including V3 MaxHeap state)
+	const char* testGameFile = "test_game_save.txt";
 	GameSaveData outData;
 	outData.unlockedLevels = 14;
 	outData.randomSeed = 77777;
 	outData.endlessBestScore = 1850;
 	outData.stars[10] = 3;
 	outData.bestScores[10] = 980;
-	check(saveMgr.saveGame(testGameFile, outData, *tree), "saveGame succeeds");
+	MaxHeap savedHeap;
+	int hArr[5] = { 10, 40, 20, 50, 30 };
+	savedHeap.buildMaxHeap(hArr, 5);
+	check(saveMgr.saveGame(testGameFile, outData, *tree, savedHeap), "saveGame V3 succeeds");
 
 	GameSaveData inData;
 	AVLTree* loadedEndless = new AVLTree();
-	check(saveMgr.loadGame(testGameFile, inData, *loadedEndless), "loadGame succeeds");
+	MaxHeap loadedHeap;
+	check(saveMgr.loadGame(testGameFile, inData, *loadedEndless, loadedHeap), "loadGame V3 succeeds");
 	check(inData.unlockedLevels == 14 && inData.randomSeed == 77777 &&
 		inData.endlessBestScore == 1850 && inData.stars[10] == 3 && inData.bestScores[10] == 980,
 		"loadGame restores progress, stars, scores, and seed");
 	check(loadedEndless->isValid() && loadedEndless->getSize(loadedEndless->getRoot()) == 7,
 		"loadGame restores and validates endless tree");
+	check(loadedHeap.isValid() && loadedHeap.getHeapSize() == 5 && loadedHeap.peekMax() == 50,
+		"loadGame V3 restores and validates MaxHeap state");
 
 	delete tree;
 	delete loadedTree;
@@ -486,7 +508,7 @@ void testSaveLoadAndSnapshotUndo()
 
 void testManualRotationsAndSearch()
 {
-	cout << "--- Testing Manual Rotations (3.2/3.3), Unbalanced Build (3.1), and Search ---" << endl;
+	std::cout << "--- Testing Manual Rotations (3.2/3.3), Unbalanced Build (3.1), and Search ---" << std::endl;
 	AVLTree* manualTree = new AVLTree();
 	manualTree->insertUnbalanced(30);
 	manualTree->insertUnbalanced(10);
@@ -515,7 +537,7 @@ void testManualRotationsAndSearch()
 
 void testPhase3LevelLogicAndScoring()
 {
-	cout << "--- Testing Phase 3: ScoreSystem, LevelManager, and Levels 3.1 to 3.5 ---" << endl;
+	std::cout << "--- Testing Phase 3: ScoreSystem, LevelManager, and Levels 3.1 to 3.5 ---" << std::endl;
 
 	ScoreSystem score;
 	score.resetForLevel(5);
@@ -544,14 +566,16 @@ void testPhase3LevelLogicAndScoring()
 	check(CAMPAIGN[17].act == ACT_4 && CAMPAIGN[17].implemented, "Act 4 is implemented");
 	check(mgr->getLevelCount() == 22, "All 4 acts loaded all 22 levels (5 Act 1 + 5 Act 2 + 7 Act 3 + 5 Act 4)");
 
-	// Test frozen campaign progression via getNextLevelId(): 3.1 -> 3.2 -> 3.3 -> 3.4 -> 3.4B -> 3.5 -> ENDLESS -> -1
+	// Test campaign progression via getNextLevelId(): 3.1 -> 3.2 -> 3.3 -> 3.4 -> 3.4B -> 3.5 -> 4.1 -> ... -> 4.5 -> -1
 	mgr->startLevelById(10); check(mgr->getNextLevelId() == 11, "getNextLevelId(3.1) == 3.2 (11)");
 	mgr->startLevelById(11); check(mgr->getNextLevelId() == 12, "getNextLevelId(3.2) == 3.3 (12)");
 	mgr->startLevelById(12); check(mgr->getNextLevelId() == 13, "getNextLevelId(3.3) == 3.4 (13)");
 	mgr->startLevelById(13); check(mgr->getNextLevelId() == 14, "getNextLevelId(3.4) == 3.4B (14)");
 	mgr->startLevelById(14); check(mgr->getNextLevelId() == 15, "getNextLevelId(3.4B) == 3.5 (15)");
-	mgr->startLevelById(15); check(mgr->getNextLevelId() == 99, "getNextLevelId(3.5) == ENDLESS (99)");
-	mgr->startLevelById(99); check(mgr->getNextLevelId() == -1, "getNextLevelId(ENDLESS) == -1 (last level)");
+	mgr->startLevelById(15); check(mgr->getNextLevelId() == 20, "getNextLevelId(3.5) == 4.1 (20)");
+	mgr->startLevelById(24); check(mgr->getNextLevelId() == -1, "getNextLevelId(4.5) == -1 (campaign complete)");
+	mgr->startLevelById(99); check(mgr->getNextLevelId() == -1, "getNextLevelId(ENDLESS) == -1");
+	check(!mgr->startLevelById(9999), "startLevelById(9999) returns false on unknown level ID");
 
 	// Test Level 3.1 (Read the Badges, id 10)
 	check(mgr->startLevelById(10), "Start Level 3.1 (id 10)");
@@ -562,7 +586,7 @@ void testPhase3LevelLogicAndScoring()
 	check(mgr->startLevelById(11), "Start Level 3.2 (id 11)");
 	check(mgr->getExpectedPivotId() > 0, "Level 3.2 exposes lowest unbalanced pivot id");
 
-	// Test Level 3.3 (Double Rotations, id 12) + expected pivot progression
+	// Test Level 3.3 (Double Rotations, id 12) + expected pivot progression + undo during unbalanced step
 	check(mgr->startLevelById(12), "Start Level 3.3 (id 12)");
 	check(mgr->getExpectedPivotId() == 0, "Level 3.3 step 0 has no pivot before case identification");
 	int dblCase = mgr->getExpectedDoubleCase();
@@ -570,6 +594,9 @@ void testPhase3LevelLogicAndScoring()
 	int firstPivot = mgr->getExpectedPivotId();
 	check(firstPivot > 0, "Level 3.3 step 1 exposes first rotation pivot id");
 	check(mgr->handleManualRotation(firstPivot, dblCase == LR), "Level 3.3 step 1 rotation succeeds");
+	check(mgr->undoLastAction(), "Level 3.3 undoLastAction restores unbalanced mid-stage snapshot via restoreSnapshotUnchecked");
+	firstPivot = mgr->getExpectedPivotId();
+	check(mgr->handleManualRotation(firstPivot, dblCase == LR), "Level 3.3 step 1 rotation re-executed after undo");
 	int secondPivot = mgr->getExpectedPivotId();
 	check(secondPivot > 0, "Level 3.3 step 2 exposes second rotation pivot id");
 	check(mgr->handleManualRotation(secondPivot, dblCase == RL), "Level 3.3 step 2 rotation completes stage");
@@ -660,7 +687,7 @@ void testPhase3LevelLogicAndScoring()
 	{
 		anim.stepForward(auditTree->getEventLog());
 		float expectedP = static_cast<float>(anim.getCurrentEventIndex()) / static_cast<float>(totalEv - 1);
-		check(fabs(anim.getScrubberProgress() - expectedP) < 0.001f,
+		check(std::fabs(anim.getScrubberProgress() - expectedP) < 0.001f,
 			"Audit 6.5: scrubber progress matches currentEventIndex / (totalEvents - 1)");
 	}
 
@@ -670,22 +697,19 @@ void testPhase3LevelLogicAndScoring()
 
 void testInheritanceAndParentPointers()
 {
-	cout << "--- Testing AVLTree : BST Polymorphism & Parent-Pointer Consistency ---" << endl;
+	std::cout << "--- Testing AVLTree : BST Polymorphism & Parent-Pointer Consistency ---" << std::endl;
 
-	// 1. Polymorphic dispatch via BST* base pointer
 	BST* poly = new AVLTree();
 	for (int k = 1; k <= 15; k++)
 	{
 		check(poly->insert(k), "BST* -> AVLTree::insert succeeds");
 	}
-	// Sorted insertion of 15 keys in AVL must have height <= 5 (plain BST would be 15)
 	check(poly->getHeight() <= 5, "BST* -> AVLTree stays O(log n) height on sorted input");
 
 	TreeNode* rootNode = poly->getRoot();
 	check(rootNode != nullptr && rootNode->parent == nullptr, "AVL root via TreeNode* has null parent");
 	check(TreeNode::countnodes(rootNode) == 15, "Base TreeNode::countnodes works directly on AVLNode links");
 
-	// Base TreeNode traversal directly on AVLTree root proves left/right are genuinely inherited
 	Nodearray inIds;
 	TreeNode::inorder_recursive(rootNode, inIds);
 	check(inIds.getsize() == 15, "Base TreeNode::inorder_recursive traverses all 15 AVL nodes");
@@ -695,7 +719,6 @@ void testInheritanceAndParentPointers()
 	TreeNode* minNode = poly->findMin();
 	check(minNode != nullptr && minNode->key == 1, "BST* -> AVLTree::findMin returns 1");
 
-	// Polymorphic remove & snapshot round-trip
 	check(poly->remove(8), "BST* -> AVLTree::remove(8) succeeds");
 	char buf[2048];
 	int len = 0;
@@ -708,7 +731,6 @@ void testInheritanceAndParentPointers()
 	check(asAvl->isValid() && asAvl->isBalanced() && asAvl->validateSizes(),
 		"AVLTree valid (including parent pointers) after polymorphic ops");
 
-	// 2. Validator rejects corrupted parent pointer (§5.6)
 	AVLNode* lc = asAvl->getRoot()->leftAVL();
 	TreeNode* origParent = lc->parent;
 	lc->parent = nullptr;
@@ -716,15 +738,14 @@ void testInheritanceAndParentPointers()
 	lc->parent = origParent;
 	check(asAvl->isValid(), "Validator passes once parent pointer restored");
 
-	// 3. Virtual destructor via BST* deletes cleanly with zero double-free
 	delete poly;
 }
 
 int main()
 {
-	cout << "====================================================" << endl;
-	cout << "  VAULT HEIST - ACT 3 AVL MODEL UNIT TEST SUITE" << endl;
-	cout << "====================================================" << endl;
+	std::cout << "====================================================" << std::endl;
+	std::cout << "  VAULT HEIST - ACT 3 AVL MODEL UNIT TEST SUITE" << std::endl;
+	std::cout << "====================================================" << std::endl;
 
 	testRotations();
 	testDeletionsAndStepCounting();
@@ -736,11 +757,11 @@ int main()
 	testPhase3LevelLogicAndScoring();
 	testInheritanceAndParentPointers();
 
-	cout << "====================================================" << endl;
-	cout << "  Checks run: " << totalChecks
+	std::cout << "====================================================" << std::endl;
+	std::cout << "  Checks run: " << totalChecks
 		<< " | Passed: " << passedChecks
-		<< " | Failed: " << failedChecks << endl;
-	cout << "====================================================" << endl;
+		<< " | Failed: " << failedChecks << std::endl;
+	std::cout << "====================================================" << std::endl;
 
 	return failedChecks == 0 ? 0 : 1;
 }

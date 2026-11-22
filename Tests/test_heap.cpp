@@ -3,7 +3,6 @@
 #include "heap.h"
 #include "SaveManager.h"
 #include "LevelManager.h"
-using namespace std;
 
 static int gPassed = 0;
 static int gFailed = 0;
@@ -17,7 +16,7 @@ static void check(bool condition, const char* name)
 	else
 	{
 		gFailed++;
-		cerr << "[FAIL] " << name << endl;
+		std::cerr << "[FAIL] " << name << std::endl;
 	}
 }
 
@@ -93,11 +92,36 @@ static void testBuildMaxHeapCases()
 	check(h.isMaxHeap() && h.isValid() && h.peekMax() == 10, "Build ascending array");
 
 	// 6. Random array (seeded)
-	srand(4101);
+	std::srand(4101);
 	int rnd[50];
-	for (int i = 0; i < 50; i++) rnd[i] = (rand() % 200) - 50;
+	for (int i = 0; i < 50; i++) rnd[i] = (std::rand() % 200) - 50;
 	h.buildMaxHeap(rnd, 50);
 	check(h.isMaxHeap() && h.isValid() && h.getHeapSize() == 50, "Build random 50-element array");
+}
+
+static void testSiftDownAndSiftUpDirectly()
+{
+	MaxHeap h;
+	// Root violates max-heap property while left and right subtrees are valid max-heaps
+	int rootViolation[7] = { 10, 80, 70, 50, 60, 40, 30 };
+	h.loadUnsortedArray(rootViolation, 7);
+	check(!h.isMaxHeap(), "Root violation initially not max-heap");
+	h.heapify(0);
+	check(h.isMaxHeap() && h.isValid() && h.peekMax() == 80, "Direct heapify(0) sifts root down to valid max-heap");
+	int logCount = h.getEventLog().getCount();
+	check(logCount > 0 && h.getEventLog().getEvent(logCount - 1)->type == HEAP_EVENT_DONE,
+		"heapify(0) ends with HEAP_EVENT_DONE");
+
+	// Leaf violates max-heap property (95 at index 6) -> test siftUpWithEvents(6)
+	int leafViolation[7] = { 80, 60, 70, 50, 40, 30, 95 };
+	h.loadUnsortedArray(leafViolation, 7);
+	check(!h.isMaxHeap(), "Leaf violation initially not max-heap");
+	h.siftUpWithEvents(6);
+	check(h.isMaxHeap() && h.isValid() && h.peekMax() == 95,
+		"Direct siftUpWithEvents(6) bubbles 95 up to root index 0");
+	int upLogCnt = h.getEventLog().getCount();
+	check(upLogCnt > 0 && h.getEventLog().getEvent(upLogCnt - 1)->type == HEAP_EVENT_DONE,
+		"siftUpWithEvents ends with HEAP_EVENT_DONE");
 }
 
 static void testInsertAndExtractMax()
@@ -167,9 +191,9 @@ static void testHeapSortAllCases()
 	check(h.isSortedAscending() && arraysEqual(h.getRawArray(), sRef, 12), "HeapSort reverse sorted");
 
 	// Large random (250 items)
-	srand(4505);
+	std::srand(4505);
 	int big[250], bigRef[250];
-	for (int i = 0; i < 250; i++) { big[i] = (rand() % 1000) - 500; bigRef[i] = big[i]; }
+	for (int i = 0; i < 250; i++) { big[i] = (std::rand() % 1000) - 500; bigRef[i] = big[i]; }
 	referenceSort(bigRef, 250);
 	h.setEventRecording(false);
 	h.heapSort(big, 250);
@@ -185,22 +209,17 @@ static void testInteractiveSwapValidationAndEvents()
 	h.loadUnsortedArray(raw, 7);
 	check(!h.isMaxHeap() && h.hasViolationAt(0) && h.findFirstViolation() == 0, "Violation detected at root");
 
-	// Swapping parent 0 (20) with SMALLER child 2 (40) must be invalid when left child 1 (50) is larger!
 	check(!h.isValidParentChildSwap(0, 2), "Reject swap with smaller child");
-	// Swapping non-parent-child pair (1 and 2) must be invalid
 	check(!h.isValidParentChildSwap(1, 2), "Reject non-parent-child swap");
-	// Swapping parent 0 (20) with LARGER child 1 (50) must be valid
 	check(h.isValidParentChildSwap(0, 1), "Accept swap with larger child");
 	check(h.swapIndices(0, 1, HEAP_SWAP_MANUAL), "Manual swap succeeds");
 	check(h.isMaxHeap() && h.isValid(), "Heap valid after repair swap");
 
-	// Test inverse event undo
 	const HeapEvent* swapEv = h.getEventLog().getEvent(0);
 	check(swapEv != nullptr && swapEv->type == HEAP_EVENT_SWAP, "HEAP_SWAP event logged");
 	check(h.applyInverseEvent(*swapEv), "applyInverseEvent reverses swap");
 	check(h.getValueAt(0) == 20 && h.getValueAt(1) == 50, "Values restored after inverse event");
 
-	// Test event recording disable flag (Section 10 benchmarks)
 	h.setEventRecording(false);
 	h.buildMaxHeap();
 	check(h.getEventLog().getCount() == 0, "Event recording disabled produces 0 events");
@@ -226,11 +245,20 @@ static void testSerializationAndUndoSnapshots()
 		arraysEqual(h2.getRawArray(), h1.getRawArray(), h1.getTotalSize()) && h2.isValid(),
 		"Buffer snapshot round-trip exact");
 
+	// Corrupted buffer rejection leaves h2 intact
+	int sizeBefore = h2.getHeapSize();
+	bool badSnapOk = h2.restoreFromBuffer("4 4\n50 40 30 20 trailing_garbage");
+	check(!badSnapOk && h2.isValid() && h2.getHeapSize() == sizeBefore,
+		"restoreFromBuffer rejects trailing garbage and preserves live heap");
+	bool badOrderOk = h2.restoreFromBuffer("4 2\n40 30 90 10");
+	check(!badOrderOk && h2.isValid() && h2.getHeapSize() == sizeBefore,
+		"restoreFromBuffer rejects invalid sorted suffix and preserves live heap");
+
 	// File round-trip via SaveManager
 	SaveManager sm;
-	check(sm.saveHeap("test_heap_save.dat", h1), "SaveManager::saveHeap succeeds");
+	check(sm.saveHeap("test_heap_save.txt", h1), "SaveManager::saveHeap succeeds");
 	MaxHeap h3;
-	check(sm.loadHeap("test_heap_save.dat", h3), "SaveManager::loadHeap succeeds");
+	check(sm.loadHeap("test_heap_save.txt", h3), "SaveManager::loadHeap succeeds");
 	check(h3.getTotalSize() == h1.getTotalSize() && h3.getHeapSize() == h1.getHeapSize() &&
 		arraysEqual(h3.getRawArray(), h1.getRawArray(), h1.getTotalSize()) && h3.isValid(),
 		"File save/load round-trip exact");
@@ -239,7 +267,6 @@ static void testSerializationAndUndoSnapshots()
 static void testAct4LevelManagerModes()
 {
 	LevelManager lm;
-	// Verify all 5 Act 4 levels loaded (IDs 20..24)
 	for (int id = 20; id <= 24; id++)
 	{
 		check(lm.getLevelDefById(id) != nullptr, "Act 4 level loaded in LevelManager");
@@ -249,7 +276,7 @@ static void testAct4LevelManagerModes()
 	check(lm.startLevelById(20), "Start Level 4.1");
 	check(lm.isCurrentLevelHeap(), "4.1 recognized as heap level");
 	int beforeAlarm = lm.getScoreSystem().getAlarmSteps();
-	check(!lm.handleHeapIndexClick(0) || true, "Select index 0");
+	check(lm.handleHeapIndexClick(0), "Select index 0");
 	check(!lm.handleHeapIndexClick(5), "Non-parent-child swap rejected");
 	check(lm.getScoreSystem().getAlarmSteps() == beforeAlarm + 1, "Invalid swap adds +1 alarm");
 
@@ -264,13 +291,14 @@ int main()
 {
 	testIndexArithmetic();
 	testBuildMaxHeapCases();
+	testSiftDownAndSiftUpDirectly();
 	testInsertAndExtractMax();
 	testHeapSortAllCases();
 	testInteractiveSwapValidationAndEvents();
 	testSerializationAndUndoSnapshots();
 	testAct4LevelManagerModes();
 
-	cout << "=== Act 4 MaxHeap & LevelManager Unit Test Summary ===" << endl;
-	cout << "Passed: " << gPassed << " | Failed: " << gFailed << endl;
+	std::cout << "=== Act 4 MaxHeap & LevelManager Unit Test Summary ===" << std::endl;
+	std::cout << "Passed: " << gPassed << " | Failed: " << gFailed << std::endl;
 	return (gFailed == 0) ? 0 : 1;
 }
