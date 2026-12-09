@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="VaultHeist-DS-Project.vcxproj" Id="f657046d-51b2-4879-9e28-ec475a0ade5d" />
+</Solution>

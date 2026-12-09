@@ -1,0 +1,45 @@
+# Build & IDE output
+.vs/
+build/
+x64/
+Win32/
+Debug/
+Release/
+VaultHei.*/
+ipch/
+*.user
+*.suo
+*.sln.docstates
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+
+# Compiled binaries & debug symbols
+*.exe
+*.dll
+*.lib
+*.obj
+*.o
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.log
+*.tlog
+
+# Runtime player data & temporary test artifacts
+vault_save.txt
+leaderboard.txt
+settings.txt
+test_tree_save.txt
+test_bad_tree.txt
+test_game_save.txt
+test_heap_save.txt
+
+# Local manuals excluded from repository
+USER_AND_CODE_MANUAL.md
+
+# OS files
+.DS_Store
+Thumbs.db
