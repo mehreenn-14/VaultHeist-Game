@@ -100,8 +100,6 @@ VaultHeist-DS-Project/
 │   ├── LEVEL_AUTHORING_GUIDE.md    # JSON schema & guide for creating custom levels
 │   ├── TEST_REPORT.md              # Unit test coverage & experimental benchmark results
 │   └── screenshots/                # Gameplay screenshots
-├── VaultHeist-DS-Project.slnx      # Visual Studio solution
-└── VaultHeist-DS-Project.vcxproj   # Visual Studio C++ project
 ```
 
 ---
@@ -124,11 +122,10 @@ VaultHeist-DS-Project/
 - **SFML 2.6.2 (64-bit):** Matching your compiler toolchain.
 
 ### Option A: Visual Studio (`x64`)
-1. Open `VaultHeist-DS-Project.slnx` in Visual Studio.
-2. Select **x64** (`Debug` or `Release`).
-3. Update **Project Properties -> C/C++ -> General -> Additional Include Directories** and **Linker -> General -> Additional Library Directories** to point to your local SFML 2.6.2 `include` and `lib` folders (keep `$(ProjectDir)src` in Include Directories).
-4. Ensure SFML runtime DLLs are in the output directory (handled automatically by the Post-Build Event when SFML's path is set).
-5. Build and run (`Ctrl + F5`).
+1. Create an empty **C++ Console App** (`x64`) in the repository root and add all `.h` / `.cpp` files under `src/`.
+2. Open **Project Properties -> C/C++ -> General -> Additional Include Directories** and add `$(ProjectDir)src` plus your SFML 2.6.2 `include` folder.
+3. Open **Project Properties -> Linker -> General -> Additional Library Directories** and add your SFML 2.6.2 `lib` folder, then link `sfml-graphics`, `sfml-window`, `sfml-system`, and `sfml-audio` (with `-d` suffix for Debug).
+4. Place the SFML 2.6.2 runtime DLLs in your output directory and run (`Ctrl + F5`) with the repository root as the working directory.
 
 ### Option B: Command-Line `g++`
 From the repository root:

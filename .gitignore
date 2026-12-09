@@ -9,6 +9,10 @@ VaultHei.*/
 ipch/
 *.user
 *.suo
+*.sln
+*.slnx
+*.vcxproj
+*.vcxproj.filters
 *.sln.docstates
 *.opensdf
 *.sdf
